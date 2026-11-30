@@ -744,8 +744,9 @@ describe("ThreadShell", () => {
     await waitFor(() => expect(seen).toHaveLength(2));
     expect(seen[1].searchParams.getAll("turn_id")).toEqual(rows("old", 5).map(row => row.turnId));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Message navigation" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Jump to message: nav prompt 2" }));
+    fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+    const navDialog = await screen.findByRole("dialog");
+    fireEvent.click(within(navDialog).getByRole("button", { name: "Jump to message: nav prompt 2" }));
     await screen.findByText("nav prompt 2");
     await waitFor(() => expect(seen).toHaveLength(3));
     expect(seen[2].searchParams.getAll("turn_id")).toEqual(rows("nav", 3).map(row => row.turnId));
@@ -1106,8 +1107,9 @@ describe("ThreadShell", () => {
     render(wrap(client, <ThreadShell session={session("trace-navigation")} title="Trace navigation" onToggleSidebar={() => {}} />,
       null, "tok", ["webui.prompt-navigation.v1"]));
     await screen.findByText("latest answer");
-    fireEvent.click(await screen.findByRole("button", { name: "Message navigation" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Jump to message: Old question" }));
+    fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+    const navDialog = await screen.findByRole("dialog");
+    fireEvent.click(within(navDialog).getByRole("button", { name: "Jump to message: Old question" }));
     await screen.findByText("old answer");
     const actions = await findSideActions("old answer");
     fireEvent.click(within(actions).getByRole("button", { name: /Worked/ }));
@@ -2583,29 +2585,32 @@ describe("ThreadShell", () => {
     expect(screen.getByRole("textbox")).toBeInTheDocument();
   });
 
-  it("creates a chat only when the blank landing sends a first message", async () => {
+  it("hides the project picker on first submit without waiting for the session list", async () => {
     const client = makeClient();
-    const onCreateChat = vi.fn().mockResolvedValue("chat-new");
-
-    render(
-      wrap(
-        client,
-        <ThreadShell
-          session={null}
-          title="nanobot"
-          onToggleSidebar={() => {}}
-          onCreateChat={onCreateChat}
-        />,
-      ),
-    );
-
-    fireEvent.change(screen.getByLabelText("Message input"), {
-      target: { value: "start for real" },
-    });
+    const scope = { project_path: "/srv/alpha", access_mode: "restricted" as const };
+    let finishCreate!: (id: string | null) => void;
+    const onCreateChat = vi.fn(() => new Promise<string | null>(resolve => { finishCreate = resolve; }));
+    const shell = (id: string | null) => wrap(client, <ThreadShell
+      session={id ? { ...session(id), projectLocked: false } : null} title="nanobot"
+      onToggleSidebar={() => {}} onCreateChat={onCreateChat} workspaceScope={scope}
+      workspaceDefaultScope={scope} onWorkspaceScopeChange={vi.fn()} />);
+    const view = render(shell(null));
+    const picker = () => screen.queryByRole("button", { name: "Switch directory" });
+    expect(picker()).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Message input"), { target: { value: "start for real" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(onCreateChat).toHaveBeenCalledWith(scope, "start for real", null);
+    expect(picker()).not.toBeInTheDocument();
 
-    await waitFor(() => expect(onCreateChat).toHaveBeenCalledTimes(1));
-    expect(onCreateChat).toHaveBeenCalledWith(null, "start for real", null);
+    await act(async () => { finishCreate(null); });
+    expect(picker()).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await act(async () => { finishCreate("chat-new"); });
+    view.rerender(shell("chat-new"));
+    await screen.findByText("start for real");
+    expect(picker()).not.toBeInTheDocument();
+    await act(async () => { view.rerender(shell("another-draft")); });
+    expect(picker()).toBeEnabled();
   });
 
   it("sends the first prompt only after the selected preset takes effect", async () => {
@@ -2622,6 +2627,8 @@ describe("ThreadShell", () => {
         onCreateChat={(scope, _message, preset) => createChat(scope, preset)} />;
     }
     render(wrap(client, <Chat />), { wrapper: ToastProvider });
+    // Initial composer autofocus would otherwise dismiss the newly opened preset menu.
+    await waitFor(() => expect(screen.getByLabelText("Message input")).toHaveFocus());
 
     fireEvent.click(await screen.findByRole("button", { name: "Default" }));
     fireEvent.click(await screen.findByRole("option", { name: /^fast\b/i }));
@@ -2917,6 +2924,10 @@ describe("ThreadShell", () => {
       level: 1, name: temporary ? "Temporary chat" : "New topic",
     })).toHaveClass("sr-only");
     expect(screen.getByTestId("thread-welcome-mark")).toHaveAttribute("aria-hidden", "true");
+    if (temporary) {
+      expect(screen.getByText(/Not saved to history or memory\. Ends on reload, close, or disconnection\./)).toBeVisible();
+      expect(screen.getByText("Requests reach your provider; tool actions may leave changes.")).toBeVisible();
+    }
     expect(screen.getByRole("textbox")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Write code" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Make a plan" })).not.toBeInTheDocument();
@@ -4707,7 +4718,7 @@ describe("ThreadShell", () => {
     });
     fireEvent.keyDown(scroller, { key: "Home" });
     await waitFor(() => expect(resolveOlder).toBeTypeOf("function"));
-    await screen.findByText("Loading earlier messages…");
+    await screen.findByText("Loading earlier messages");
     if (expectVisible) {
       act(() => client._emitChat(chatId, {
         event: "delta", chat_id: chatId, turn_id: "current-turn", text: "live during pagination",
@@ -6171,7 +6182,7 @@ describe("ThreadShell", () => {
     });
 
     expect(screen.queryByText("from chat a")).not.toBeInTheDocument();
-    const loading = screen.getByRole("status", { name: "Loading conversation…" });
+    const loading = screen.getByRole("status", { name: "Loading conversation" });
     expect(loading).toHaveAttribute("aria-busy", "true");
     expect(loading.querySelector("[aria-hidden]")).not.toBeEmptyDOMElement();
     expect(screen.getByRole("textbox", { name: "Message input" })).toBeEnabled();
@@ -6187,7 +6198,7 @@ describe("ThreadShell", () => {
 
     await waitFor(() => expect(screen.getByText("from chat b")).toBeInTheDocument());
     expect(screen.queryByText("from chat a")).not.toBeInTheDocument();
-    expect(screen.queryByRole("status", { name: "Loading conversation…" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Loading conversation" })).not.toBeInTheDocument();
     expect(screen.getByTestId("thread-header")).toBe(header);
     expect(screen.getByTestId("thread-composer-motion")).toBe(composer);
   });
@@ -6200,7 +6211,7 @@ describe("ThreadShell", () => {
     render(wrap(makeClient(), <ThreadShell session={session("empty-topic")} title="Empty topic"
       onToggleSidebar={() => {}} />));
 
-    expect(screen.getByRole("status", { name: "Loading conversation…" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("status", { name: "Loading conversation" })).toHaveAttribute("aria-busy", "true");
     await act(async () => {
       resolveHistory(httpJson(transcriptFromSimpleMessages(systemOnly
         ? [{ role: "assistant", content: "Model selected", turnId: "webui-system:model-preset" }]
@@ -6208,7 +6219,7 @@ describe("ThreadShell", () => {
     });
 
     await waitFor(() => expect(screen.getByTestId("thread-welcome-layout")).toHaveAttribute("data-layout", "hero"));
-    expect(screen.queryByRole("status", { name: "Loading conversation…" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Loading conversation" })).not.toBeInTheDocument();
     expect(within(screen.getByTestId("thread-empty-region")).getByRole("heading", { level: 1, name: "Empty topic" })).toHaveClass("sr-only");
     expect(screen.getByRole("textbox", { name: "Message input" })).toBeEnabled();
   });
@@ -6224,7 +6235,7 @@ describe("ThreadShell", () => {
       onToggleSidebar={() => {}} />));
 
     expect(await screen.findByText("Cached answer")).toBeVisible();
-    expect(screen.queryByRole("status", { name: "Loading conversation…" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Loading conversation" })).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Message input" })).toBeEnabled();
   });
 

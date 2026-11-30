@@ -245,12 +245,12 @@ export function ThreadMessages({
             : undefined);
         const showBlockContext = messageBlocks.blockIndices.has(index);
         const blockActivity = messageBlocks.activityByBlock.get(index);
-        const suppressActivity = messageBlocks.suppressedActivityIndices.has(index);
+        const suppressUnit = messageBlocks.suppressedUnitIndices.has(index);
         const previousVisibleIndex = previousVisibleUnitIndex(
           index,
-          messageBlocks.suppressedActivityIndices,
+          messageBlocks.suppressedUnitIndices,
         );
-        const marginTop = suppressActivity || previousVisibleIndex < 0
+        const marginTop = suppressUnit || previousVisibleIndex < 0
           ? ""
           : marginAfterPrevUnit(units[previousVisibleIndex]);
         const blockActivityExpanded = showBlockContext
@@ -307,7 +307,7 @@ export function ThreadMessages({
             editing={editing}
             isEditing={isEditing}
             hasBodyBelow={hasBodyBelow}
-            suppressActivity={suppressActivity}
+            suppressUnit={suppressUnit}
             showBlockContext={showBlockContext}
             blockActivity={blockActivity}
             blockActivityExpanded={blockActivityExpanded}
@@ -426,7 +426,7 @@ interface ThreadDisplayUnitProps {
   editing: ReturnType<typeof useMessageEditing>;
   isEditing: boolean;
   hasBodyBelow: boolean;
-  suppressActivity: boolean;
+  suppressUnit: boolean;
   showBlockContext: boolean;
   blockActivity?: Extract<DisplayUnit, { type: "activity" }>;
   blockActivityExpanded: boolean;
@@ -542,7 +542,7 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
   editing,
   isEditing,
   hasBodyBelow,
-  suppressActivity,
+  suppressUnit,
   showBlockContext,
   blockActivity,
   blockActivityExpanded,
@@ -661,7 +661,7 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
           marginTop,
           contextBlockKey !== undefined && "message-context-hit-area relative",
         )}
-        style={retainContent ? undefined : { height: heightRef.current }}
+        style={retainContent || suppressUnit ? undefined : { height: heightRef.current }}
         onPointerDownCapture={() => {
           setInteracted(true);
           onContextBlockActiveChange(contextBlockKey ?? null);
@@ -687,22 +687,20 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
           onContextBlockFocusChange(contextBlockKeyForTarget(event.relatedTarget) ?? null);
         }}
       >
-        {retainContent ? unit.type === "activity" ? (
-          suppressActivity ? null : (
-            <AgentActivityCluster
-              messages={unit.messages}
-              isTurnStreaming={isTurnStreaming}
-              retryStatus={retryStatus}
-              hasBodyBelow={hasBodyBelow}
-              turnLatencyMs={unit.turnLatencyMs}
-              startedAtMs={unit.startedAtMs ?? (isTurnStreaming ? runStartedAtMs : undefined)}
-              cliApps={cliApps}
-              mcpPresets={mcpPresets}
-              traceDetailScope={traceDetailScope}
-              onLoadTraceDetails={onLoadTraceDetails}
-              onOpenFilePreview={onOpenFilePreview}
-            />
-          )
+        {retainContent && !suppressUnit ? unit.type === "activity" ? (
+          <AgentActivityCluster
+            messages={unit.messages}
+            isTurnStreaming={isTurnStreaming}
+            retryStatus={retryStatus}
+            hasBodyBelow={hasBodyBelow}
+            turnLatencyMs={unit.turnLatencyMs}
+            startedAtMs={unit.startedAtMs ?? (isTurnStreaming ? runStartedAtMs : undefined)}
+            cliApps={cliApps}
+            mcpPresets={mcpPresets}
+            traceDetailScope={traceDetailScope}
+            onLoadTraceDetails={onLoadTraceDetails}
+            onOpenFilePreview={onOpenFilePreview}
+          />
         ) : (
           <div>
             {showBlockContext && blockActivity ? (
@@ -768,7 +766,7 @@ function threadDisplayUnitPropsEqual(
     && previous.editing === next.editing
     && previous.isEditing === next.isEditing
     && previous.hasBodyBelow === next.hasBodyBelow
-    && previous.suppressActivity === next.suppressActivity
+    && previous.suppressUnit === next.suppressUnit
     && previous.showBlockContext === next.showBlockContext
     && previous.blockActivity === next.blockActivity
     && previous.blockActivityExpanded === next.blockActivityExpanded
@@ -1007,7 +1005,7 @@ function marginAfterPrevUnit(
 interface CompletedMessageBlocks {
   blockKeys: Array<string | undefined>;
   blockIndices: Set<number>;
-  suppressedActivityIndices: Set<number>;
+  suppressedUnitIndices: Set<number>;
   activityByBlock: Map<number, Extract<DisplayUnit, { type: "activity" }>>;
 }
 
@@ -1021,10 +1019,11 @@ function completedMessageBlocks(
   const result: CompletedMessageBlocks = {
     blockKeys: new Array<string | undefined>(units.length),
     blockIndices: new Set<number>(),
-    suppressedActivityIndices: new Set(units.flatMap((unit, index) =>
+    suppressedUnitIndices: new Set(units.flatMap((unit, index) =>
       unit.type === "activity" && !unit.messages.length ? [index] : [])),
     activityByBlock: new Map(),
   };
+  let lastCompactionIndex: number | undefined;
   let groupStart = 0;
   let groupTurnId: string | undefined;
 
@@ -1057,7 +1056,7 @@ function completedMessageBlocks(
       if (unit.type !== "activity" || !unit.messages.length) continue;
       const blockIndex = blockIndices.find((candidate) => candidate > index) ?? blockIndices.at(-1);
       if (blockIndex === undefined) continue;
-      result.suppressedActivityIndices.add(index);
+      result.suppressedUnitIndices.add(index);
       const activityUnits = activityByBlock.get(blockIndex) ?? [];
       activityUnits.push(unit);
       activityByBlock.set(blockIndex, activityUnits);
@@ -1069,6 +1068,10 @@ function completedMessageBlocks(
 
   for (let index = 0; index < units.length; index += 1) {
     const unit = units[index];
+    if (unit.type === "message" && unit.message.kind === "compaction") {
+      if (lastCompactionIndex !== undefined) result.suppressedUnitIndices.add(lastCompactionIndex);
+      lastCompactionIndex = index;
+    }
     if (unit.type === "message" && unit.message.role === "user") {
       flushGroup(index);
       groupStart = index + 1;
@@ -1109,10 +1112,10 @@ function displayUnitTurnId(unit: DisplayUnit): string | undefined {
 
 function previousVisibleUnitIndex(
   index: number,
-  suppressedActivityIndices: ReadonlySet<number>,
+  suppressedUnitIndices: ReadonlySet<number>,
 ): number {
   for (let previous = index - 1; previous >= 0; previous -= 1) {
-    if (!suppressedActivityIndices.has(previous)) return previous;
+    if (!suppressedUnitIndices.has(previous)) return previous;
   }
   return -1;
 }
