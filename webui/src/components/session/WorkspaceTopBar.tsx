@@ -17,12 +17,9 @@ import {
 import { ThemeToggleIcon } from "@/components/icons/ThemeToggleIcon";
 import { UpdateNotice } from "@/components/UpdateNotice";
 import { HostSwitcher } from "@/components/remote/HostSwitcher";
-import {
-  LiveElapsedBadge,
-  MutedHandleBadge,
-  SessionStatusDot,
-  useLiveClock,
-} from "@/components/session/SessionVisuals";
+import { MutedHandleBadge, SessionStatusDot } from "@/components/session/SessionVisuals";
+import { ActiveDialoguesPanel } from "@/components/session/ActiveDialoguesPanel";
+import type { ActiveDialogue } from "@/hooks/use-active-dialogues";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -36,7 +33,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { HoverHint } from "@/components/ui/hover-hint";
 import {
-  formatCompactRelativeTime,
   type EnrichedSession,
   type SessionIntelligenceSnapshot,
 } from "@/lib/session-intelligence";
@@ -71,33 +67,11 @@ function BreadcrumbChevron({ className }: { className?: string }) {
   );
 }
 
-function ActivityMenuItems({ items, onSelectSession }: {
-  items: EnrichedSession[];
-  onSelectSession: (key: string) => void;
-}) {
-  const { t, i18n } = useTranslation();
-  const nowMs = useLiveClock(items.some(item => item.attention === "running"));
-  return items.map(item => (
-    <DropdownMenuItem key={item.session.key} onSelect={() => onSelectSession(item.session.key)} className="justify-between gap-2">
-      <span className="min-w-0 flex-1 truncate">{item.title}</span>
-      {item.attention === "running" ? (
-        <LiveElapsedBadge startedAtSec={item.session.runStartedAt} nowMs={nowMs} className="text-[11.5px]" />
-      ) : item.attention === "recovery" ? (
-        <span className="shrink-0 text-[11.5px] font-medium text-amber-600/90 dark:text-amber-400/90">
-          {t("chat.activity.waiting")}
-        </span>
-      ) : (
-        <span className="shrink-0 text-[11.5px] tabular-nums text-muted-foreground/60">
-          {formatCompactRelativeTime(item.updatedMs, i18n.resolvedLanguage, nowMs)}
-        </span>
-      )}
-    </DropdownMenuItem>
-  ));
-}
-
 export interface WorkspaceTopBarProps {
   view: ShellView;
   intelligence: SessionIntelligenceSnapshot;
+  activeDialogues: readonly ActiveDialogue[];
+  mobile: boolean;
   temporarySessions?: ChatSummary[];
   activeSession: EnrichedSession | null;
   activeTemporaryTitle: string | null;
@@ -115,6 +89,7 @@ export interface WorkspaceTopBarProps {
   onCloseTemporaryChat?: (key: string) => void;
   onNewChat: () => void;
   onDoneSession: (key: string) => void;
+  onDismissNewChat?: () => void;
   onOpenSearch: () => void;
   onOpenApps: () => void;
   onOpenAutomations: () => void;
@@ -129,6 +104,8 @@ export interface WorkspaceTopBarProps {
 export function WorkspaceTopBar({
   view,
   intelligence,
+  activeDialogues,
+  mobile,
   temporarySessions = [],
   activeSession,
   activeTemporaryTitle,
@@ -141,6 +118,7 @@ export function WorkspaceTopBar({
   onCloseTemporaryChat,
   onNewChat,
   onDoneSession,
+  onDismissNewChat,
   onOpenSearch,
   onOpenApps,
   onOpenAutomations,
@@ -153,7 +131,6 @@ export function WorkspaceTopBar({
 }: WorkspaceTopBarProps) {
   const { t } = useTranslation();
   const apple = isApplePlatform();
-  const [pulseOpen, setPulseOpen] = useState(false);
   const [rootMenuOpen, setRootMenuOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
 
@@ -162,24 +139,9 @@ export function WorkspaceTopBar({
   const isSplitChat = inChat && visiblePanes.length > 1;
   const activeKey = activeSession?.session.key ?? null;
 
-  const backgroundAttention = useMemo(() => {
-    if (!inChat) return intelligence.attention;
-    return intelligence.attention.filter(item => !visibleSessionKeys.has(item.session.key));
-  }, [visibleSessionKeys, inChat, intelligence.attention]);
-
-  const runningCount = backgroundAttention.filter((item) => item.attention === "running").length;
-  const recoveryCount = backgroundAttention.filter((item) => item.attention === "recovery").length;
-  const updatedCount = backgroundAttention.filter((item) => item.attention === "updated").length;
-  const attentionCount = backgroundAttention.length;
-
-  const canMarkActiveDone = Boolean(
-    inChat
-    && activeSession
-    && !activeSession.archived
-    && activeSession.session.projectLocked !== false
-    && activeSession.attention !== "running"
-    && activeSession.attention !== "recovery",
-  );
+  const archiveActive = inChat && activeSession && !activeSession.archived
+    && activeSession.attention !== "running" && activeSession.attention !== "recovery"
+    ? () => onDoneSession(activeSession.session.key) : onDismissNewChat;
 
   const homeHintLabel = t("workspace.navigation.home");
   const themeToggleLabel = theme === "dark"
@@ -191,6 +153,23 @@ export function WorkspaceTopBar({
     const match = intelligence.projects.find((group) => group.project.id === activeSession.project.id);
     return match ? match.openSessions : intelligence.open;
   }, [activeSession, intelligence.open, intelligence.projects]);
+
+  const sessionMenuItem = (item: EnrichedSession) => {
+    const isCurrent = item.session.key === activeKey;
+    return (
+      <DropdownMenuItem
+        key={item.session.key}
+        textValue={item.title}
+        onSelect={() => onSelectSession(item.session.key)}
+        className={cn(isCurrent && "font-medium text-foreground")}
+      >
+        <MutedHandleBadge handle={item.session.handle} />
+        <span className="min-w-0 flex-1 truncate">{item.title}</span>
+        {item.attention !== "idle" ? <SessionStatusDot state={item.attention} size="sm" /> : null}
+        {isCurrent ? <Check className="h-3.5 w-3.5 shrink-0 text-foreground/85" aria-hidden /> : null}
+      </DropdownMenuItem>
+    );
+  };
 
   const switcherContent = switcherOpen && (
     <DropdownMenuContent
@@ -225,41 +204,9 @@ export function WorkspaceTopBar({
         </>
       ) : null}
 
-      {currentProjectSessions.slice(0, 20).map((item) => {
-        const isCurrent = item.session.key === activeKey;
-        return (
-          <DropdownMenuItem
-            key={item.session.key}
-            onSelect={() => onSelectSession(item.session.key)}
-            className={cn(isCurrent && "font-medium text-foreground")}
-          >
-            <span className="min-w-0 flex-1 truncate">{item.title}</span>
-            {item.attention !== "idle" ? (
-              <SessionStatusDot state={item.attention} size="sm" />
-            ) : null}
-            {isCurrent ? <Check className="h-3.5 w-3.5 shrink-0 text-foreground/85" aria-hidden /> : null}
-          </DropdownMenuItem>
-        );
-      })}
+      {currentProjectSessions.slice(0, 20).map(sessionMenuItem)}
     </DropdownMenuContent>
   );
-
-  // Calm single-line summary for the pulse whisper button
-  const pulseSummary = (() => {
-    const parts: string[] = [];
-    if (runningCount > 0) parts.push(t("chat.activity.runningCount", { count: runningCount }));
-    if (recoveryCount > 0) parts.push(t("chat.activity.waitingCount", { count: recoveryCount }));
-    if (updatedCount > 0) parts.push(t("chat.activity.readyCount", { count: updatedCount }));
-    return parts.join("  ");
-  })();
-
-  const primaryPulseState = recoveryCount > 0
-    ? "recovery"
-    : runningCount > 0
-      ? "running"
-      : updatedCount > 0
-        ? "updated"
-        : "idle";
 
   const projectsMenuContent = rootMenuOpen && inChat && (
     <DropdownMenuContent align="start" sideOffset={8} className="zen-no-scrollbar w-56">
@@ -304,25 +251,7 @@ export function WorkspaceTopBar({
                 <span className="min-w-0 flex-1 truncate">{group.project.name}</span>
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="zen-no-scrollbar w-[17rem] max-h-[min(var(--radix-dropdown-menu-content-available-height),20rem)]">
-                {group.openSessions.slice(0, 20).map((item) => {
-                  const isCurrentSession = item.session.key === activeKey;
-                  return (
-                    <DropdownMenuItem
-                      key={item.session.key}
-                      onSelect={() => onSelectSession(item.session.key)}
-                      className={cn(
-                        "gap-2 rounded-[9px] py-1.5",
-                        isCurrentSession ? "font-medium text-foreground" : "text-foreground/70 focus:text-foreground",
-                      )}
-                    >
-                      <span className="min-w-0 flex-1 truncate">{item.title}</span>
-                      {item.attention !== "idle" ? (
-                        <SessionStatusDot state={item.attention} size="sm" />
-                      ) : null}
-                      {isCurrentSession ? <Check className="h-3.5 w-3.5 shrink-0 text-foreground/85" aria-hidden /> : null}
-                    </DropdownMenuItem>
-                  );
-                })}
+                {group.openSessions.slice(0, 20).map(sessionMenuItem)}
               </DropdownMenuSubContent>
             </DropdownMenuSub>
           );
@@ -427,8 +356,9 @@ export function WorkspaceTopBar({
             <button
               type="button"
               onClick={() => onOpenOverview(activeSession?.project.id ?? null)}
-              className="host-no-drag inline-flex min-w-0 items-center py-0.5 font-medium text-foreground/85 transition-colors hover:text-foreground"
+              className="host-no-drag inline-flex min-w-0 items-baseline gap-1.5 py-0.5 font-medium text-foreground/85 transition-colors hover:text-foreground"
             >
+              <MutedHandleBadge handle={activeSession?.session.handle} />
               <span className="truncate">
                 {activeSession ? activeSession.title : activeTemporaryTitle}
               </span>
@@ -541,10 +471,10 @@ export function WorkspaceTopBar({
                   </div>
                 ) : (
                   <div className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden pl-0.5">
+                    <MutedHandleBadge handle={activeSession.session.handle} />
                     <span className="min-w-0 truncate font-medium text-foreground/90">
                       {activeSession.title}
                     </span>
-                    <MutedHandleBadge handle={activeSession.session.handle} className="hidden lg:inline" />
                   </div>
                 )}
               </>
@@ -574,55 +504,11 @@ export function WorkspaceTopBar({
         ) : null}
       </div>
 
-      {/* Right: Quiet background activity button (only for OTHER running/waiting sessions, static & non-distracting) */}
       <div className="flex h-7 shrink-0 items-center gap-0.5">
-        {view !== "overview" && view !== "remote" && attentionCount > 0 ? (
-        <DropdownMenu modal={false} open={pulseOpen} onOpenChange={setPulseOpen}>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              data-testid="live-pulse-trigger"
-              aria-label={pulseSummary}
-              className="host-no-drag mr-0.5 inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[12px] font-normal leading-none text-muted-foreground/80 transition-colors duration-150 hover:bg-foreground/[0.05] hover:text-foreground data-[state=open]:bg-foreground/[0.06] data-[state=open]:text-foreground sm:mr-1"
-            >
-              <span
-                aria-hidden
-                className={cn(
-                  "h-1.5 w-1.5 shrink-0 rounded-full",
-                  primaryPulseState === "recovery"
-                    ? "bg-amber-500 dark:bg-amber-400"
-                    : primaryPulseState === "updated"
-                      ? "bg-[#d97742]/85 dark:bg-[#ea8c55]/85"
-                      : "bg-foreground/45 dark:bg-foreground/50",
-                )}
-              />
-              <span className={cn("tabular-nums", isSplitChat ? "xl:hidden" : "sm:hidden")}>
-                {attentionCount}
-              </span>
-              <span
-                className={cn(
-                  "hidden max-w-[14rem] truncate tabular-nums",
-                  isSplitChat ? "xl:inline" : "sm:inline",
-                )}
-              >
-                {pulseSummary}
-              </span>
-            </button>
-          </DropdownMenuTrigger>
-
-          <DropdownMenuContent
-            align="end"
-            sideOffset={8}
-            className="w-[17rem] max-h-[min(var(--radix-dropdown-menu-content-available-height),20rem)]"
-          >
-            <ActivityMenuItems items={backgroundAttention} onSelectSession={onSelectSession} />
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => onOpenOverview(null)}>
-              <span className="truncate">{t("common.viewAll")}</span>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        ) : null}
+        {view !== "remote" && <ActiveDialoguesPanel items={activeDialogues} mobile={mobile}
+          visibleKeys={inChat ? visibleSessionKeys : undefined}
+          onSelectSession={onSelectSession}
+          onOpenOverview={view === "overview" ? undefined : () => onOpenOverview(null)} />}
 
         {/* Active thread actions (Session automations, prompt search, pane layout, add pane, archive) */}
         <div className="flex h-7 shrink-0 items-center gap-0.5">
@@ -632,7 +518,7 @@ export function WorkspaceTopBar({
             className="host-no-drag flex h-7 shrink-0 items-center gap-0.5 empty:hidden [&_button]:inline-flex [&_button]:h-7 [&_button]:w-7 [&_button]:items-center [&_button]:justify-center [&_button]:rounded-lg [&_button]:p-0 [&_button]:text-muted-foreground/80 [&_button:hover]:bg-foreground/[0.05] [&_button:hover]:text-foreground [&_svg]:h-[15.5px] [&_svg]:w-[15.5px] [&_svg]:stroke-[1.75]"
           />}
 
-          {canMarkActiveDone && activeSession ? (
+          {archiveActive ? (
             <HoverHint content={t("workspace.navigation.archiveSession")} side="bottom">
               <Button
                 type="button"
@@ -640,7 +526,7 @@ export function WorkspaceTopBar({
                 size="icon"
                 data-testid="topbar-done-button"
                 aria-label={t("workspace.navigation.archiveSession")}
-                onClick={() => onDoneSession(activeSession.session.key)}
+                onClick={archiveActive}
                 className="host-no-drag hidden h-7 w-7 rounded-lg p-0 text-muted-foreground/80 transition-colors hover:bg-foreground/[0.05] hover:text-foreground sm:inline-flex"
               >
                 <ArchiveIcon className="h-[15px] w-[15px]" />
@@ -739,8 +625,8 @@ export function WorkspaceTopBar({
                       <ComposeIcon className="h-3.5 w-3.5" />
                       {t("sidebar.newChat")}
                     </DropdownMenuItem>
-                    {canMarkActiveDone && activeSession ? (
-                      <DropdownMenuItem onSelect={() => onDoneSession(activeSession.session.key)}>
+                    {archiveActive ? (
+                      <DropdownMenuItem onSelect={archiveActive}>
                         <ArchiveIcon className="h-3.5 w-3.5" />
                         {t("workspace.navigation.archiveSession")}
                       </DropdownMenuItem>
