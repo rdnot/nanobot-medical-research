@@ -43,6 +43,7 @@ function buildFixture(extra: ChatSummary[] = [], options: Partial<SessionIntelli
       key: "websocket:alpha-ready",
       channel: "websocket",
       chatId: "alpha-ready",
+      handle: { id: "handle_0123456789abcdef0123456789abcdef", name: "malo" },
       createdAt: minsAgo(120),
       updatedAt: minsAgo(15),
       title: "Fix arm64 cache",
@@ -352,7 +353,7 @@ describe("MissionControlView & WorkspaceTopBar", () => {
     const intelligence = buildFixture();
     const activeSession = intelligence.byKey.get("websocket:alpha-ready")!;
     return <WorkspaceTopBar view="chat" intelligence={intelligence} theme="light"
-      activeSession={activeSession} activeTemporaryTitle={null}
+      activeSession={activeSession} activeTemporaryTitle={null} mobile={false} activeDialogues={[]}
       visibleSessionKeys={new Set([activeSession.session.key])} onOpenOverview={vi.fn()}
       onSelectSession={vi.fn()} onNewChat={vi.fn()} onDoneSession={vi.fn()} onOpenSearch={vi.fn()}
       onOpenApps={vi.fn()} onOpenAutomations={vi.fn()} onOpenSettings={vi.fn()} onToggleTheme={vi.fn()}
@@ -388,18 +389,22 @@ describe("MissionControlView & WorkspaceTopBar", () => {
     expect(onDoneSession).toHaveBeenCalledWith(key);
   });
 
-  it("keeps a hidden running pane reachable from activity when only the active pane is visible", () => {
+  it("keeps the same active conversations reachable in both split and single-pane chat", async () => {
     const intelligence = buildFixture();
     const panes = intelligence.attention;
     const active = intelligence.byKey.get("websocket:alpha-ready")!;
     const onSelectSession = vi.fn();
     const view = (keys: string[]) => topBar({ intelligence, activeSession: active,
-      visibleSessionKeys: new Set(keys), onSelectSession });
+      visibleSessionKeys: new Set(keys), onSelectSession,
+      activeDialogues: panes.map(item => ({ key: item.session.key, title: item.title,
+        reason: item.attention === "running" ? "running" : "updated" })),
+    });
     const mounted = render(view(panes.map(pane => pane.session.key)));
-    expect(screen.queryByTestId("live-pulse-trigger")).not.toBeInTheDocument();
+    const button = () => screen.getByRole("button", { name: "Active conversations: 2" });
+    expect(button()).toBeVisible();
     mounted.rerender(view([active.session.key]));
-    fireEvent.pointerDown(screen.getByRole("button", { name: "1 running" }), { button: 0 });
-    fireEvent.click(screen.getByRole("menuitem", { name: /Deploy ingress controller/ }));
+    await userEvent.click(button());
+    await userEvent.click(screen.getByRole("button", { name: /Deploy ingress controller/ }));
     expect(onSelectSession).toHaveBeenCalledWith("websocket:alpha-run");
   });
 
@@ -431,16 +436,15 @@ describe("MissionControlView & WorkspaceTopBar", () => {
   });
 
   it("switches sessions quickly from the WorkspaceTopBar breadcrumb quick-switcher", () => {
-    const intelligence = buildFixture();
     const onSelectSession = vi.fn();
-    const activeSession = intelligence.open[0] ?? null;
-    const otherSession = intelligence.open[1]!;
+    render(topBar({ onSelectSession }));
 
-    render(topBar({ intelligence, activeSession, onSelectSession }));
-
-    fireEvent.pointerDown(screen.getByRole("button", { name: "Switch session" }), { button: 0 });
-    const popover = screen.getByTestId("topbar-session-switcher-popover");
-    fireEvent.click(within(popover).getByRole("menuitem", { name: new RegExp(otherSession.title) }));
-    expect(onSelectSession).toHaveBeenCalledWith(otherSession.session.key);
+    const breadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(breadcrumb).toHaveTextContent(/@malo\s*Fix arm64 cache/);
+    fireEvent.pointerDown(within(breadcrumb).getByRole("button", { name: "Switch session" }), { button: 0 });
+    const menu = within(screen.getByTestId("topbar-session-switcher-popover"));
+    expect(menu.getByRole("menuitem", { name: /^@malo Fix arm64 cache/ })).toBeVisible();
+    fireEvent.click(menu.getByRole("menuitem", { name: /^Deploy ingress controller/ }));
+    expect(onSelectSession).toHaveBeenCalledWith("websocket:alpha-run");
   });
 });
