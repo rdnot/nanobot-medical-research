@@ -16,7 +16,7 @@ import {
   Trash2,
   Ungroup,
   X,
-} from "lucide-react";
+} from "@/icons";
 import { useTranslation } from "react-i18next";
 
 import { OverviewRowsSkeleton } from "@/components/StartupConversation";
@@ -127,6 +127,7 @@ export function MissionControlView({
   const [doneFilter, setDoneFilter] = useState("");
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
   const [completingKeys, setCompletingKeys] = useState<Set<string>>(() => new Set());
+  const [scrolled, setScrolled] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const completionTimersRef = useRef<number[]>([]);
 
@@ -532,11 +533,20 @@ export function MissionControlView({
     <div
       ref={containerRef}
       data-testid="mission-control-view"
+      data-theme-surface
+      onScroll={(event) => {
+        const nextScrolled = event.currentTarget.scrollTop > 4;
+        setScrolled((current) => (current === nextScrolled ? current : nextScrolled));
+      }}
       className="zen-surface-enter relative h-full min-h-0 w-full overflow-y-auto overscroll-contain bg-background [scrollbar-gutter:stable] sm:[scrollbar-gutter:stable_both-edges]"
     >
       <div className="mx-auto flex w-full max-w-[780px] flex-col gap-8 px-5 pb-16 sm:gap-9 sm:px-10">
         {/* Single Quiet Navigation Row: Full-width Projects + compact overflow menu */}
-        <header className="sticky top-0 z-20 flex items-end justify-between gap-2 border-b border-border/40 bg-background pt-6 sm:pt-8">
+        <header
+          data-mission-header=""
+          data-scrolled={scrolled ? "true" : undefined}
+          className="sticky top-0 z-20 flex items-end justify-between gap-2 border-b border-border/40 bg-background pt-6 sm:pt-8"
+        >
           <div
             ref={tabRailRef}
             role="tablist"
@@ -928,7 +938,7 @@ export function MissionControlView({
               }}
               className="hidden h-8 shrink-0 items-center gap-1.5 rounded-full px-3 font-medium text-foreground transition-colors hover:bg-foreground/[0.06] md:inline-flex"
             >
-              <PanelsTopLeft className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />
+              <PanelsTopLeft className="h-3.5 w-3.5" aria-hidden />
               <span>{t("workbench.createGroup")}</span>
             </button>
           ) : null}
@@ -940,7 +950,7 @@ export function MissionControlView({
                   type="button"
                   className="hidden h-8 shrink-0 items-center gap-1.5 rounded-full px-3 font-medium text-foreground transition-colors hover:bg-foreground/[0.06] md:inline-flex"
                 >
-                  <Columns2 className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />
+                  <Columns2 className="h-3.5 w-3.5" aria-hidden />
                   <span>{t("missionControl.addToGroup")}</span>
                 </button>
               </DropdownMenuTrigger>
@@ -966,7 +976,7 @@ export function MissionControlView({
             onClick={() => void applyBatch("archive")}
             className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 font-medium text-foreground transition-colors hover:bg-foreground/[0.06] disabled:pointer-events-none disabled:opacity-35"
           >
-            <Archive className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />
+            <Archive className="h-3.5 w-3.5" aria-hidden />
             <span>{t("chat.archive")}</span>
           </button>
 
@@ -975,7 +985,7 @@ export function MissionControlView({
             onClick={() => void applyBatch("delete")}
             className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:pointer-events-none disabled:opacity-35"
           >
-            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden />
+            <Trash2 className="h-3.5 w-3.5" aria-hidden />
             <span>{t("chat.delete")}</span>
           </button>
 
@@ -1033,7 +1043,7 @@ function GroupSessionRow({
               (isNewlyCreated || isRecentlyUpdated) && "zen-done-pop text-foreground/85",
             )}
           >
-            <Columns2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+            <Columns2 className="h-3.5 w-3.5" aria-hidden />
           </span>
           <span className="min-w-0 truncate text-[14px] leading-[1.3] text-foreground/90 transition-colors group-hover:text-foreground">
             {group.title}
@@ -1253,14 +1263,11 @@ function SessionRows({
                     : "border-foreground/25 bg-transparent text-transparent group-hover/check:border-foreground/55 group-hover/check:bg-foreground/[0.04] group-hover/check:text-foreground/65 dark:border-white/25 dark:group-hover/check:border-white/55",
                 )}
               >
-                {/* Center the check stroke (y = 6…17), not just its SVG element. */}
                 <Check
-                  viewBox="0 -0.5 24 24"
                   className={cn(
-                    "h-2.5 w-2.5 transition-transform duration-150",
+                    "size-3 transition-transform duration-150",
                     isSelected ? "scale-100" : "scale-75 group-hover/check:scale-100",
                   )}
-                  strokeWidth={2.75}
                 />
               </span>
             </button>

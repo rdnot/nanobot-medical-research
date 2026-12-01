@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowRight, CircleHelp, Eye, EyeOff } from "lucide-react";
+import { ArrowRight, CircleHelp, Eye, EyeOff } from "@/icons";
 import { LoadingRing } from "@/components/ui/loading-ring";
 import { Trans, useTranslation } from "react-i18next";
 import { ChannelPairing } from "@/components/pairing/ChannelPairing";
@@ -177,7 +177,7 @@ function AuthForm({ onSecret }: {
                 aria-label={helpTitle}
                 className="h-11 w-11 rounded-full text-muted-foreground"
               >
-                <CircleHelp className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden />
+                <CircleHelp className="h-[18px] w-[18px]" aria-hidden />
               </Button>
             </DialogTrigger>
           </HoverHint>
@@ -254,9 +254,9 @@ function AuthForm({ onSecret }: {
                 className="absolute end-0.5 top-1/2 h-11 w-11 -translate-y-1/2 rounded-full text-muted-foreground hover:text-foreground"
               >
                 {passwordVisible ? (
-                  <EyeOff className="h-4 w-4" strokeWidth={1.75} aria-hidden />
+                  <EyeOff className="h-4 w-4" aria-hidden />
                 ) : (
-                  <Eye className="h-4 w-4" strokeWidth={1.75} aria-hidden />
+                  <Eye className="h-4 w-4" aria-hidden />
                 )}
               </Button>
             </div>
@@ -273,7 +273,7 @@ function AuthForm({ onSecret }: {
               {submitting ? (
                 <LoadingRing className="absolute end-4 h-4 w-4" />
               ) : (
-                <ArrowRight className="absolute end-4 h-4 w-4 rtl:rotate-180" strokeWidth={1.75} aria-hidden />
+                <ArrowRight className="absolute end-4 h-4 w-4 rtl:rotate-180" aria-hidden />
               )}
             </Button>
           </form>
@@ -1285,22 +1285,9 @@ function Shell({
   ), [sidebarState.title_overrides, t]);
 
   const archiveFallback = useRef<{ hash: string } | null>(null);
-  const navigateForArchive = useRef<(keys: string[]) => (() => void) | undefined>(() => undefined);
   useEffect(() => {
     if (!localActive || managingConnections || archiveFallback.current?.hash !== window.location.hash) archiveFallback.current = null;
-    navigateForArchive.current = (keys) => {
-      const route = readShellRoute();
-      if (!localActive || managingConnections || route.view !== "chat" || !route.activeKey || !keys.includes(route.activeKey)) return;
-      const sibling = activeTabState?.paneKeys.find(key => !keys.includes(key) && !archivedPaneKeys.has(key) && sessionsByKey.has(key));
-      navigate(sibling ? { view: "chat", activeKey: sibling, settingsSection: "overview" } : overviewShellRoute(null), { animate: false });
-      const fallback = { hash: window.location.hash };
-      archiveFallback.current = fallback;
-      return () => {
-        if (archiveFallback.current === fallback && window.location.hash === fallback.hash) navigate(route, { animate: false, replace: true });
-      };
-    };
-    return () => { navigateForArchive.current = () => undefined; };
-  }, [activeKey, activeTabState, archivedPaneKeys, localActive, managingConnections, navigate, sessionsByKey, view]);
+  }, [activeKey, localActive, managingConnections, view]);
   useEffect(() => () => { archiveFallback.current = null; }, []);
 
   function onArchiveMany(keys: string[], archive: boolean) {
@@ -1309,7 +1296,7 @@ function Shell({
     const batch = startArchive(topicSessions.filter(row => candidates.has(row.key)), archive,
       (affected, value) => client.archiveSessions(affected, value), () => {
         showToast({ message: t("toast.archiveFailed"), tone: "error", dedupeKey: "archive-failed" });
-      }, affected => navigateForArchive.current(affected), unsent => {
+      }, navigateForArchive, unsent => {
         for (const key of forgetOptimisticChats(unsent)) draftStore.delete(key);
       });
     if (!batch) return;
@@ -1897,6 +1884,22 @@ function Shell({
     })),
   ], [sessionIntelligence.all, temporarySessionList, t, runningChatIds]);
   const activeDialogues = useActiveDialogues(client, dialogueCandidates, dialogueViews);
+
+  function navigateForArchive(keys: string[]) {
+    const route = readShellRoute();
+    if (!localActive || managingConnections || route.view !== "chat" || !route.activeKey || !keys.includes(route.activeKey)) return;
+    const sibling = activeTabState?.paneKeys.find(key => !keys.includes(key) && !archivedPaneKeys.has(key) && sessionsByKey.has(key));
+    const projectId = sessionIntelligence.byKey.get(route.activeKey)?.project.id;
+    const next = sibling ?? (projectId && activeDialogues.find(({ key, reason }) =>
+      (reason === "recovery" || reason === "updated") && !keys.includes(key)
+      && sessionIntelligence.byKey.get(key)?.project.id === projectId)?.key);
+    navigate(next ? { view: "chat", activeKey: next, settingsSection: "overview" } : overviewShellRoute(null), { animate: false });
+    const fallback = { hash: window.location.hash };
+    archiveFallback.current = fallback;
+    return () => {
+      if (archiveFallback.current === fallback && window.location.hash === fallback.hash) navigate(route, { animate: false, replace: true });
+    };
+  }
 
   const activeEnrichedSession = useMemo(
     () => (activeKey && !temporaryChatActive ? sessionIntelligence.byKey.get(activeKey) ?? null : null),
