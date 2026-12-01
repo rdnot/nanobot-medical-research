@@ -159,8 +159,12 @@ def onboard(
     non_interactive_refresh: bool = typer.Option(False, "--refresh", help="Refresh config, preserving existing settings without prompting"),
 ):
     """Initialize nanobot configuration and workspace."""
-    from nanobot.config.loader import get_config_path, load_config, save_config, set_config_path
-    from nanobot.config.schema import Config
+    from nanobot.config.loader import (
+        get_config_path,
+        load_config_for_setup,
+        save_config,
+        set_config_path,
+    )
 
     explicit_config = config is not None
     if config:
@@ -170,46 +174,20 @@ def onboard(
     else:
         config_path = get_config_path()
 
-    def _apply_workspace_override(loaded: Config) -> Config:
-        if workspace:
-            loaded.agents.defaults.workspace = workspace
-        return loaded
+    overwrite = False
+    if not wizard and not non_interactive_refresh and config_path.exists():
+        console.print(f"[yellow]Config already exists at {config_path}[/yellow]")
+        console.print("  [bold]y[/bold] = overwrite with defaults (existing values will be lost)")
+        console.print("  [bold]N[/bold] = refresh config, keeping existing values and adding new fields")
+        overwrite = typer.confirm("Overwrite?")
 
-    loaded_config: Config | None = None
-    if config_path.exists():
-        if wizard:
-            loaded_config = _apply_workspace_override(load_config(config_path))
-        else:
-            should_refresh = non_interactive_refresh
-            if not non_interactive_refresh:
-                console.print(f"[yellow]Config already exists at {config_path}[/yellow]")
-                console.print(
-                    "  [bold]y[/bold] = overwrite with defaults (existing values will be lost)"
-                )
-                console.print(
-                    "  [bold]N[/bold] = refresh config, keeping existing values and adding new fields"
-                )
-                if typer.confirm("Overwrite?"):
-                    loaded_config = _apply_workspace_override(Config())
-                    save_config(loaded_config, config_path)
-                    console.print(f"[green]✓[/green] Config reset to defaults at {config_path}")
-                else:
-                    should_refresh = True
-
-            if should_refresh:
-                loaded_config = _apply_workspace_override(load_config(config_path))
-                save_config(loaded_config, config_path)
-                console.print(
-                    f"[green]✓[/green] Config refreshed at {config_path} (existing values preserved)"
-                )
+    if overwrite:
+        loaded_config = Config.for_new_profile()
+        created = False
     else:
-        loaded_config = _apply_workspace_override(Config())
-        # In wizard mode, don't save yet - the wizard will handle saving if should_save=True
-        if not wizard:
-            save_config(loaded_config, config_path)
-            console.print(f"[green]✓[/green] Created config at {config_path}")
-
-    assert loaded_config is not None
+        loaded_config, created = load_config_for_setup(config_path)
+    if workspace:
+        loaded_config.agents.defaults.workspace = workspace
 
     if wizard:
         from nanobot.cli.onboard import run_onboard
@@ -227,6 +205,14 @@ def onboard(
             console.print(f"[red]✗[/red] Error during configuration: {e}")
             console.print("[yellow]Please run 'nanobot onboard' again to complete setup.[/yellow]")
             raise typer.Exit(1)
+    else:
+        save_config(loaded_config, config_path)
+        if overwrite:
+            console.print(f"[green]✓[/green] Config reset to defaults at {config_path}")
+        elif created:
+            console.print(f"[green]✓[/green] Created config at {config_path}")
+        else:
+            console.print(f"[green]✓[/green] Config refreshed at {config_path} (existing values preserved)")
     _onboard_plugins(config_path)
 
     workspace_path = get_workspace_path(loaded_config.workspace_path)

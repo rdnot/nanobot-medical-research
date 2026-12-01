@@ -1,5 +1,61 @@
 import { expect, test } from "@playwright/test";
 
+test("a missing model keeps the draft until setup and an explicit send", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/browser/fixture.html?case=composer-action&modelSetup");
+  const draft = page.getByRole("textbox");
+  const send = page.getByRole("button", { name: "Send message" });
+  await draft.fill("Hello");
+  await expect(send).toBeDisabled();
+  await draft.press("Enter");
+  await expect(page.locator("form").getByRole("status")).toHaveText("Set up a model before sending.");
+  await expect(draft).toBeFocused();
+  await page.getByRole("button", { name: "Set up model" }).press("Enter");
+  await expect(draft).toHaveValue("Hello");
+  await expect(send).toBeEnabled();
+  await expect(page.getByText("Set up a model before sending.")).toBeHidden();
+  await send.click();
+  await expect(draft).toHaveValue("");
+  await expect(page.getByText("Hello", { exact: true })).toBeVisible();
+});
+
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test(`missing-model feedback stays on the setup control (${reducedMotion})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await page.goto("/browser/fixture.html?case=composer-action&modelSetup");
+    const draft = page.getByRole("textbox");
+    const badge = page.getByRole("button", { name: "Set up model" });
+    const pill = badge.locator("[data-needs-setup]");
+    await draft.fill("Hello");
+    await page.evaluate(() => document.fonts.ready);
+    const form = page.locator("form");
+    const bounds = await form.evaluate(el => el.getBoundingClientRect().toJSON());
+    const baselineBorder = await pill.evaluate(el => getComputedStyle(el).borderTopColor);
+    // Sample the rendered keyframes without racing the browser's animation clock.
+    await page.addStyleTag({ content: "[data-needs-setup] { animation-play-state: paused !important; }" });
+    await draft.press("Enter");
+    const frames = await pill.evaluate(el => {
+      const animation = el.getAnimations().find(a => a instanceof CSSAnimation);
+      const effect = animation?.effect;
+      if (!animation || !(effect instanceof KeyframeEffect)) throw new Error("Expected model setup feedback");
+      return effect.getKeyframes().map(({ computedOffset }) => {
+        animation.currentTime = computedOffset * Number(effect.getComputedTiming().duration);
+        const { x, y } = el.getBoundingClientRect();
+        return { x, y, border: getComputedStyle(el).borderTopColor, form: el.closest("form")!.getBoundingClientRect().toJSON() };
+      });
+    });
+    expect(new Set(frames.map(frame => frame.y)).size).toBe(1);
+    if (reducedMotion === "reduce") {
+      expect(new Set(frames.map(frame => frame.x)).size).toBe(1);
+      expect(frames.some(frame => frame.border !== baselineBorder)).toBe(true);
+    } else {
+      expect(new Set(frames.map(frame => frame.x)).size).toBeGreaterThan(1);
+    }
+    for (const frame of frames) expect(frame.form).toEqual(bounds);
+    await expect(draft).toBeFocused();
+  });
+}
+
 test("missing microphone uses a short toast without resizing the mobile composer", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto("/browser/fixture.html?case=composer-action&voiceError=noDevice");

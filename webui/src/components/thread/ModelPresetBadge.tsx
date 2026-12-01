@@ -1,8 +1,6 @@
 import { ModelOptionsControl, type ModelOptionsControlProps } from "@/components/thread/ModelOptionsControl";
 import { formatModelContextWindow } from "@/lib/model-context-format";
-import {
-  ModelsIcon,
-} from "@/components/icons/product-icons";
+import { Check, ModelsIcon } from "@/icons";
 import {
   useEffect,
   useLayoutEffect,
@@ -11,7 +9,6 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import { Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -103,7 +100,7 @@ interface ModelPresetBadgeProps {
   provider?: string | null;
   providerLabel?: string | null;
   needsSetup?: boolean;
-  attentionRequest?: number;
+  setupAttempt?: number;
   isHero: boolean;
   onClick?: () => void;
 }
@@ -122,7 +119,7 @@ export function ModelPresetBadge({
   provider,
   providerLabel,
   needsSetup = false,
-  attentionRequest = 0,
+  setupAttempt = 0,
   isHero,
   onClick,
 }: ModelPresetBadgeProps) {
@@ -294,12 +291,11 @@ export function ModelPresetBadge({
 
   const pill = (
     <PresetPill
-      key={needsSetup ? attentionRequest : undefined}
+      key={needsSetup ? setupAttempt : undefined}
       label={label}
       modelDetail={modelDetail}
       provider={provider}
       needsSetup={needsSetup}
-      needsAttention={needsSetup && attentionRequest > 0}
       isHero={isHero}
     />
   );
@@ -308,6 +304,7 @@ export function ModelPresetBadge({
   const badge = !canOpenPicker ? (
     <TooltipTrigger asChild>
       <Container
+        data-setup-feedback={needsSetup && setupAttempt > 0 || undefined}
         aria-label={label}
         tabIndex={opensSetup ? undefined : 0}
         type={opensSetup ? "button" : undefined}
@@ -488,7 +485,7 @@ export function ModelPresetBadge({
                 "flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground max-sm:min-h-11",
               )}
             >
-              <ModelsIcon className="size-4 shrink-0" strokeWidth={1.75} />
+              <ModelsIcon className="size-4 shrink-0" />
               <span>{t("thread.composer.manageModels")}</span>
             </button>
           </div>
@@ -557,7 +554,6 @@ function PresetPill({
   modelDetail,
   provider,
   needsSetup = false,
-  needsAttention = false,
   isHero,
   offset,
   scale,
@@ -566,7 +562,6 @@ function PresetPill({
   modelDetail?: string | null;
   provider?: string | null;
   needsSetup?: boolean;
-  needsAttention?: boolean;
   isHero: boolean;
   offset?: number;
   scale?: number;
@@ -597,7 +592,6 @@ function PresetPill({
         "transition-[color,background-color,border-color,transform] duration-150 ease-out group-focus-visible:ring-2 group-focus-visible:ring-ring/45",
         isHero ? "gap-1.5 px-2.5 text-[12px]" : "gap-2 px-3 text-[12.5px]",
         needsSetup && "composer-model-pill-setup",
-        needsAttention && "composer-model-pill-setup-attention",
         offset !== undefined && "composer-model-pill-dock",
       )}
       style={scale === undefined ? undefined : {

@@ -2,10 +2,16 @@ import type { ModelOptionsControlProps } from "@/components/thread/ModelOptionsC
 import { LoadingRing } from "@/components/ui/loading-ring";
 import { pastedFilePath, PastedPathRange, type LocalAttachment } from "../../../../packages/client-events/attachments";
 import {
-  ToolRunIcon,
   AttachIcon,
+  CornerDownRight,
   EditIcon,
-} from "@/components/icons/product-icons";
+  Maximize2,
+  Minimize2,
+  Quote,
+  ToolRunIcon,
+  Trash2,
+  X,
+} from "@/icons";
 import {
   useCallback,
   useEffect,
@@ -38,14 +44,6 @@ import {
 } from "@/lib/composer-mention-text";
 import { INLINE_REFERENCE_HIGHLIGHT_COLOR, InlineTokenHighlight } from "@/components/InlineTokenHighlight";
 import { SlashCommandText } from "@/components/SlashCommandText";
-import {
-  CornerDownRight,
-  Maximize2,
-  Minimize2,
-  Quote,
-  Trash2,
-  X,
-} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { commandLabel } from "../../../../packages/client-events/command-result";
 
@@ -528,7 +526,7 @@ export function ThreadComposer({
   const scopeIdentity = `${workspaceScope?.project_path ?? ""}:${workspaceScope?.access_mode ?? ""}`;
   pathCheckScope.current = scopeIdentity;
   useEffect(() => () => { pathCheckGeneration.current += 1; }, []);
-  const [modelSetupAttentionRequest, setModelSetupAttentionRequest] = useState(0);
+  const [modelSetupAttempt, setModelSetupAttempt] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const textareaId = useId();
   const [draftExpanded, setDraftExpanded] = useState(false);
@@ -800,9 +798,8 @@ export function ThreadComposer({
     && !encoding
     && !hasErrors
     && hasComposerContent;
-  const canOpenModelSettings = Boolean(
-    requiresModelSetup && onModelBadgeClick && !interactionDisabled,
-  );
+  const missingModelForDraft = requiresModelSetup && hasComposerContent;
+  useEffect(() => setModelSetupAttempt(0), [draftKey, missingModelForDraft]);
   const canQueueGuidance =
     isStreaming
     && !isUserShell
@@ -1502,7 +1499,7 @@ export function ThreadComposer({
   const submit = useCallback(() => {
     if (requiresModelSetup) {
       if (hasComposerContent) {
-        setModelSetupAttentionRequest((request) => request + 1);
+        setModelSetupAttempt(attempt => attempt + 1);
       }
       return;
     }
@@ -1751,7 +1748,7 @@ export function ThreadComposer({
         }
         return;
       }
-      submit();
+      if (!requiresModelSetup || !e.repeat) submit();
     }
   };
 
@@ -1822,7 +1819,7 @@ export function ThreadComposer({
   const showStopButton = isStreaming && !!onStop && !canSend;
   const actionState: ComposerActionState = showVoiceButton
     ? voiceRecorder.state === "transcribing" ? "busy" : voiceRecorder.isRecording ? "recording" : "voice"
-    : showStopButton ? stopPending ? "busy" : "stop" : requiresModelSetup ? "setup" : canSend || !isStreaming ? "send" : "busy";
+    : showStopButton ? stopPending ? "busy" : "stop" : canSend || !isStreaming ? "send" : "busy";
   const relaxedHeroInput = isHero && images.length === 0 && !isStreaming;
   const compactIdle = compactWhenIdle && !compactControls && !isHero && !composerFocused
     && value.length === 0 && images.length === 0
@@ -1895,7 +1892,7 @@ export function ThreadComposer({
       provider={modelProvider}
       providerLabel={modelProviderLabel}
       needsSetup={modelNeedsSetup}
-      attentionRequest={modelSetupAttentionRequest}
+      setupAttempt={missingModelForDraft ? modelSetupAttempt : 0}
       isHero={isHero && !compactControls}
       onClick={modelNeedsSetup ? onModelBadgeClick : undefined}
     />
@@ -2156,6 +2153,11 @@ export function ThreadComposer({
             )}
           />
         </div>
+        {requiresModelSetup && (
+          <p role="status" className="sr-only">
+            {modelSetupAttempt > 0 && hasComposerContent ? t("thread.composer.setupBeforeSending") : null}
+          </p>
+        )}
         <div
           className={cn(
             "thread-composer-footer flex flex-nowrap items-center px-[var(--composer-footer-inset)] motion-safe:transition-[padding-bottom] motion-safe:[transition-duration:220ms] motion-safe:ease-in-out",
@@ -2241,18 +2243,16 @@ export function ThreadComposer({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
-                    type={showVoiceButton || showStopButton || requiresModelSetup ? "button" : "submit"}
+                    type={showVoiceButton || showStopButton ? "button" : "submit"}
                     size="icon"
                     aria-busy={stopPending || undefined}
-                    disabled={showVoiceButton ? voiceRecorder.buttonDisabled : showStopButton ? interactionDisabled || stopPending : !canSend && !canOpenModelSettings}
+                    disabled={showVoiceButton ? voiceRecorder.buttonDisabled : showStopButton ? interactionDisabled || stopPending : !canSend}
                     aria-label={
                       showVoiceButton
                         ? voiceButtonLabel
                         : showStopButton
                           ? t("thread.composer.stop")
-                          : requiresModelSetup
-                            ? t("thread.composer.configureModel", { defaultValue: "Configure model" })
-                            : isUserShell ? t("thread.composer.shell.run") : t("thread.composer.send")
+                          : isUserShell ? t("thread.composer.shell.run") : t("thread.composer.send")
                     }
                     aria-keyshortcuts={showVoiceButton ? shortcutAria : undefined}
                     onPointerDown={showVoiceButton ? voiceRecorder.beginPress : undefined}
@@ -2263,7 +2263,7 @@ export function ThreadComposer({
                       event.preventDefault();
                       event.stopPropagation();
                     }}
-                    onClick={showVoiceButton ? voiceRecorder.handleClick : showStopButton ? handleStop : requiresModelSetup ? onModelBadgeClick : undefined}
+                    onClick={showVoiceButton ? voiceRecorder.handleClick : showStopButton ? handleStop : undefined}
                     className={cn(
                       "composer-primary-action thread-composer-action thread-composer-round-action touch-target rounded-full bg-clip-padding",
                       actionState === "stop"

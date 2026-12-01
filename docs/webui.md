@@ -14,6 +14,8 @@ nanobot webui
 
 On a fresh install, nanobot creates your config and workspace, starts the local gateway, and opens a signed-in browser window at `http://127.0.0.1:8765` (accessible only from your computer). Before your first chat, add a provider and model in **Settings → Models** (see [Configure Your Model](./quick-start.md#2-configure-your-model)).
 
+You can also open **Set up model** beside the send arrow. If you have already typed a message, your draft stays in the composer when you return from settings. Nothing is sent until you send it yourself.
+
 With the official installer, the gateway stays running in the background after you close the browser or terminal. Manage it with `nanobot gateway status`, `logs`, `restart`, and `stop`. For other install methods (such as `uv` or `pip`), use `nanobot webui --detach` or `nanobot gateway --background` to keep it running in the background.
 
 To sign in from another browser on the same machine, copy the **complete login link** printed in the terminal (shaped like `http://127.0.0.1:8765/#...`, including everything after `#`)—the bare address without the `#...` token will not sign a new browser in. Keep that link private. Use `nanobot webui --no-open` to print the link without launching a browser.
@@ -82,7 +84,7 @@ Selecting a pane targets the composer at that topic. Grouping only arranges pane
 
 ### Active conversations
 
-Use **Active conversations** to return to a conversation, even one already visible in a pane. Each row shows why it is there, such as a reply in progress or a new reply waiting. Status changes keep a conversation in place; new entries appear at the bottom. Archiving a conversation removes it from the list.
+Use **Active conversations** to return to a conversation, even one already visible in a pane. Each row shows why it is there, such as a reply in progress or a new reply waiting. Status changes keep a conversation in place; new entries appear at the bottom. Archiving a conversation removes it from the list. When you archive the conversation you're viewing, you stay in the same split group if another pane remains. Otherwise, nanobot opens the first conversation in panel order from the same project that needs attention or has a new reply. If none qualifies, you return to Overview.
 
 Selecting a conversation keeps it on the list for 8 hours after your last selection (**Recently viewed**). Refreshing the page or leaving the conversation open in the background does not restart those 8 hours. Messaging has a separate 30-minute window (**Recently active**) measured from the last message, not the last selection.
 

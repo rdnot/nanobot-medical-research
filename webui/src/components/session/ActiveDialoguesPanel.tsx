@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { GripVertical, Pin, PinOff } from "lucide-react";
+import { GripVertical, Pin, PinOff } from "@/icons";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -13,6 +13,7 @@ import {
   floatingPanelTitleClassName,
   floatingSurfaceVisualClassName,
 } from "@/components/ui/floating-surface";
+import { HoverHint } from "@/components/ui/hover-hint";
 import { LoadingRing } from "@/components/ui/loading-ring";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { ActiveDialogue } from "@/hooks/use-active-dialogues";
@@ -101,21 +102,25 @@ function FloatingPanel({ position, onMove, onUnpin, gripRef, ...actions }: Actio
   const { panel, style, dragHandle, onGripKeyDown } = usePanelPosition(position, onMove);
   return createPortal(
     <section ref={panel} aria-label={t("chat.activePanel.title")} style={style}
-      className={cn(floatingSurfaceVisualClassName, floatingPanelClassName, "host-no-drag fixed z-40 max-h-[min(20rem,calc(100dvh-1rem))]")}>
+      className={cn(floatingSurfaceVisualClassName, floatingPanelClassName, "floating-panel-surface host-no-drag fixed z-40 max-h-[min(20rem,calc(100dvh-1rem))]")}>
       <header
         className={cn(floatingPanelHeaderClassName, "touch-none cursor-grab select-none active:cursor-grabbing")}
         {...dragHandle}
       >
-        <button ref={gripRef} type="button" aria-label={t("chat.activePanel.move")} title={t("chat.activePanel.move")}
-          aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown" onKeyDown={onGripKeyDown}
-          className={cn(control, "cursor-grab active:cursor-grabbing")}>
-          <GripVertical size={14} aria-hidden />
-        </button>
+        <HoverHint content={t("chat.activePanel.move")}>
+          <button ref={gripRef} type="button" aria-label={t("chat.activePanel.move")}
+            aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown" onKeyDown={onGripKeyDown}
+            className={cn(control, "cursor-grab active:cursor-grabbing")}>
+            <GripVertical size={14} aria-hidden />
+          </button>
+        </HoverHint>
         <span className={floatingPanelTitleClassName}>{t("chat.activePanel.title")}</span>
-        <button type="button" className={control} onPointerDown={e => e.stopPropagation()} onClick={onUnpin}
-          aria-label={t("chat.activePanel.unpin")} title={t("chat.activePanel.unpin")}>
-          <PinOff size={13.5} aria-hidden />
-        </button>
+        <HoverHint content={t("chat.activePanel.unpin")}>
+          <button type="button" className={control} onPointerDown={e => e.stopPropagation()} onClick={onUnpin}
+            aria-label={t("chat.activePanel.unpin")}>
+            <PinOff size={13.5} aria-hidden />
+          </button>
+        </HoverHint>
       </header>
       <PanelList {...actions} />
     </section>, document.body,
@@ -168,9 +173,11 @@ export function ActiveDialoguesPanel({ items, visibleKeys, onSelectSession, onOp
       {!mobile && (
         <header className={cn(floatingPanelHeaderClassName, "ps-2.5")}>
           <span className={floatingPanelTitleClassName}>{t("chat.activePanel.title")}</span>
-          <button type="button" className={control} onClick={togglePin} aria-label={t("chat.activePanel.pin")} title={t("chat.activePanel.pin")}>
-            <Pin size={13.5} aria-hidden />
-          </button>
+          <HoverHint content={t("chat.activePanel.pin")}>
+            <button type="button" className={control} onClick={togglePin} aria-label={t("chat.activePanel.pin")}>
+              <Pin size={13.5} aria-hidden />
+            </button>
+          </HoverHint>
         </header>
       )}
       <PanelList items={items} visibleKeys={visibleKeys} onSelectSession={key => { setOpen(false); onSelectSession(key); }}
