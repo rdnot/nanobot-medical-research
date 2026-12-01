@@ -19,7 +19,10 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { OverviewRowsSkeleton } from "@/components/StartupConversation";
+import { SkeletonStatus } from "@/components/settings/shared/SkeletonStatus";
 import type { SidebarDeleteItem } from "@/components/ChatList";
+import { preloadThreadShellOnIntent } from "@/components/thread/lazy-thread-shell";
 import { SidebarTopicRename } from "@/components/SidebarTopicRename";
 import {
   AutomationProtectedBadge,
@@ -48,6 +51,7 @@ import {
 import { deriveTitle } from "@/lib/format";
 import type { ChatSummary } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import "@/components/conversation-placeholders.css";
 import "./session-zen.css";
 
 export type MissionControlTab = "open" | "done";
@@ -209,8 +213,8 @@ export function MissionControlView({
   }, [doneFilter, projectScopedArchived]);
 
   const selectableSessions = useMemo(
-    () => visibleProjects.flatMap((group) => group.openSessions),
-    [visibleProjects],
+    () => [...liveNowItems, ...visibleProjects.flatMap((group) => group.openSessions)],
+    [liveNowItems, visibleProjects],
   );
   const selectableKeySet = useMemo(
     () => new Set(selectableSessions.map((item) => item.session.key)),
@@ -258,9 +262,8 @@ export function MissionControlView({
     const item = latest.current.byKey.get(key);
     if (!item || !canArchiveSession(item) || completingKeys.has(key)) return;
     setCompletingKeys((current) => new Set(current).add(key));
+    onArchiveMany([key], true);
     const timer = window.setTimeout(() => {
-      const currentItem = latest.current.byKey.get(key);
-      if (currentItem && canArchiveSession(currentItem)) onArchiveMany([key], true);
       setCompletingKeys((current) => {
         const next = new Set(current);
         next.delete(key);
@@ -313,7 +316,7 @@ export function MissionControlView({
   const projectTabs = useMemo(
     () => intelligence.projects.filter((group) => {
       if (group.project.id === projectFilter) return true;
-      if (tab === "done") return group.archivedSessions.length > 0;
+      if (tab === "done") return group.archivedSessionCount > 0;
       return group.openSessions.length > 0;
     }),
     [intelligence.projects, projectFilter, tab],
@@ -493,6 +496,30 @@ export function MissionControlView({
     [onCreateTab, pulseGroupedFeedback],
   );
 
+  const renderSessions = (items: EnrichedSession[], showProject = false) => (
+    <SessionRows
+      items={items}
+      showProject={showProject}
+      locale={i18n.resolvedLanguage}
+      completingKeys={completingKeys}
+      renamingKey={renamingKey}
+      onBeginRename={beginInlineRename}
+      onCommitRename={onRequestRename}
+      onCancelRename={() => setRenamingKey(null)}
+      selectedKeys={selectedKeys}
+      onToggleSelect={toggleSelectKey}
+      onSelectSession={onSelectSession}
+      onTogglePin={onTogglePin}
+      onCompleteSession={completeSessionWithRitual}
+      onRequestDeleteMany={onRequestDeleteMany}
+      onCreateTab={onCreateTab ? createTabWithFeedback : undefined}
+      joinableGroups={joinableGroups}
+      onAttachPaneToTab={onAttachPanesToTab ? (tabKey, paneKey) => attachPanesWithFeedback(tabKey, [paneKey]) : undefined}
+      onDetachPaneFromTab={onDetachPaneFromTab}
+      recentlyGroupedKeys={recentlyGroupedKeys}
+    />
+  );
+
   const handleEmptyNewChat = () => {
     if (selectedProject && !selectedProject.project.isGeneral && selectedProject.project.path) {
       onNewChatInProject(selectedProject.project.path, selectedProject.project.name);
@@ -616,17 +643,7 @@ export function MissionControlView({
                     {t("missionControl.liveSessions")}
                   </h2>
                 </div>
-                <ul>
-                  {liveNowItems.map((item) => (
-                    <LiveSessionRow
-                      key={item.session.key}
-                      item={item}
-                      showProject={projectFilter === null}
-                      locale={i18n.resolvedLanguage}
-                      onOpen={() => onSelectSession(item.session.key)}
-                    />
-                  ))}
-                </ul>
+                {renderSessions(liveNowItems, true)}
               </section>
             ) : null}
 
@@ -681,6 +698,8 @@ export function MissionControlView({
                         <button
                           type="button"
                           data-mission-session-row={session.key}
+                          onMouseEnter={preloadThreadShellOnIntent}
+                          onFocus={preloadThreadShellOnIntent}
                           onClick={() => onSelectSession(session.key)}
                           className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                         >
@@ -708,11 +727,9 @@ export function MissionControlView({
 
             {/* Borderless Single-Line Project Lists (Zero duplication with Live tiles above!) */}
             {loading && visibleProjects.length === 0 && liveNowItems.length === 0 && temporarySessions.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-24 text-center">
-                <p className="text-[13px] text-muted-foreground/75">
-                  {t("chat.loading")}
-                </p>
-              </div>
+              <SkeletonStatus label={t("chat.loading")} className="w-full">
+                <OverviewRowsSkeleton />
+              </SkeletonStatus>
             ) : visibleProjects.length === 0 && liveNowItems.length === 0 && temporarySessions.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-3 py-24 text-center">
                 <p className="text-[14px] text-muted-foreground/80">
@@ -738,30 +755,14 @@ export function MissionControlView({
                     key={group.project.id}
                     group={group}
                     isFilteredProject={projectFilter !== null}
-                    completingKeys={completingKeys}
-                    locale={i18n.resolvedLanguage}
-                    renamingKey={renamingKey}
-                    onBeginRename={beginInlineRename}
-                    onCommitRename={onRequestRename}
-                    onCancelRename={() => setRenamingKey(null)}
-                    selectedKeys={selectedKeys}
-                    onToggleSelect={toggleSelectKey}
+                    renderSessions={renderSessions}
                     onOpenArchived={() => {
                       setProjectFilter(group.project.id);
                       setTab("done");
                     }}
-                    onSelectSession={onSelectSession}
                     onNewChatInProject={onNewChatInProject}
                     onNewChat={onNewChat}
-                    onTogglePin={onTogglePin}
-                    onCompleteSession={completeSessionWithRitual}
-                    onRequestDeleteMany={onRequestDeleteMany}
                     onRequestRenameProject={onRequestRenameProject}
-                    onCreateTab={onCreateTab ? createTabWithFeedback : undefined}
-                    joinableGroups={joinableGroups}
-                    onAttachPaneToTab={onAttachPanesToTab ? (tabKey, paneKey) => attachPanesWithFeedback(tabKey, [paneKey]) : undefined}
-                    onDetachPaneFromTab={onDetachPaneFromTab}
-                    recentlyGroupedKeys={recentlyGroupedKeys}
                   />
                 ))}
               </div>
@@ -833,6 +834,8 @@ export function MissionControlView({
                   >
                     <button
                       type="button"
+                      onMouseEnter={preloadThreadShellOnIntent}
+                      onFocus={preloadThreadShellOnIntent}
                       onClick={() => onSelectSession(item.session.key)}
                       className="flex min-w-0 flex-1 items-baseline gap-2.5 text-left"
                     >
@@ -990,55 +993,6 @@ export function MissionControlView({
   );
 }
 
-/** Flat editorial single-line row for actively running or waiting sessions, aligned 1:1 with project rows. */
-function LiveSessionRow({
-  item,
-  showProject,
-  locale,
-  onOpen,
-}: {
-  item: EnrichedSession;
-  showProject: boolean;
-  locale?: string;
-  onOpen: () => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <li>
-      <button
-        data-mission-session-row={item.session.key}
-        type="button"
-        onClick={onOpen}
-        className="group -mx-3 flex h-11 w-[calc(100%+1.5rem)] items-center justify-between gap-4 rounded-xl px-3 text-left transition-colors duration-150 hover:bg-foreground/[0.032] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground/20 dark:hover:bg-white/[0.035]"
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center">
-            <SessionStatusDot state={item.attention} size="md" />
-          </span>
-          <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
-            <span className="min-w-0 truncate text-[13.5px] font-medium leading-[1.3] text-foreground">
-              {item.title}
-            </span>
-            {showProject ? (
-              <span className="max-w-[8rem] shrink-0 truncate text-[12px] text-muted-foreground/55">
-                {item.project.name}
-              </span>
-            ) : null}
-          </span>
-        </div>
-        {item.attention === "running" ? (
-          <RunningSessionElapsed startedAtSec={item.session.runStartedAt} />
-        ) : (
-          <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px] tabular-nums text-amber-600/90 dark:text-amber-400/90">
-            <span className="font-medium">{t("chat.activity.waiting")}</span>
-            {item.updatedMs ? <span className="opacity-75"><SessionAge updatedMs={item.updatedMs} locale={locale} /></span> : null}
-          </span>
-        )}
-      </button>
-    </li>
-  );
-}
-
 /** Flat editorial single-line row for split workspace groups, aligned 1:1 with project rows. */
 function GroupSessionRow({
   group,
@@ -1145,51 +1099,19 @@ function GroupSessionRow({
 function ProjectSection({
   group,
   isFilteredProject,
-  completingKeys,
-  locale,
-  renamingKey,
-  onBeginRename,
-  onCommitRename,
-  onCancelRename,
-  selectedKeys,
-  onToggleSelect,
+  renderSessions,
   onOpenArchived,
-  onSelectSession,
   onNewChatInProject,
   onNewChat,
-  onTogglePin,
-  onCompleteSession,
-  onRequestDeleteMany,
   onRequestRenameProject,
-  onCreateTab,
-  joinableGroups,
-  onAttachPaneToTab,
-  onDetachPaneFromTab,
-  recentlyGroupedKeys,
 }: {
   group: ProjectWorkspaceGroup;
   isFilteredProject: boolean;
-  completingKeys: ReadonlySet<string>;
-  locale?: string;
-  renamingKey: string | null;
-  onBeginRename: (item: EnrichedSession) => void;
-  onCommitRename: (key: string, title: string) => Promise<void>;
-  onCancelRename: () => void;
-  selectedKeys: ReadonlySet<string>;
-  onToggleSelect: (key: string) => void;
+  renderSessions: (items: EnrichedSession[]) => React.ReactNode;
   onOpenArchived: () => void;
-  onSelectSession: (key: string) => void;
   onNewChatInProject: (projectPath: string, projectName: string) => void;
   onNewChat: () => void;
-  onTogglePin: (key: string) => void;
-  onCompleteSession: (key: string) => void;
-  onRequestDeleteMany: (items: SidebarDeleteItem[]) => void;
   onRequestRenameProject: (projectKey: string, label: string) => void;
-  onCreateTab?: (paneKey: string) => void;
-  joinableGroups: DecoupledWorkbenchGroup[];
-  onAttachPaneToTab?: (tabKey: string, paneKey: string) => void;
-  onDetachPaneFromTab?: (tabKey: string, paneKey: string) => void;
-  recentlyGroupedKeys: ReadonlySet<string>;
 }) {
   const { t } = useTranslation();
   const { project } = group;
@@ -1260,9 +1182,51 @@ function ProjectSection({
         </div>
       </div>
 
-      {/* Pure Single-Line Rows — left circle directly toggles selection */}
+      {renderSessions(visibleSessions)}
+      {remainingCount > 0 ? (
+        <div className="pt-1">
+          <button
+            type="button"
+            onClick={() => setVisibleLimit((limit) => limit + 40)}
+            className="inline-flex h-8 items-center rounded-lg px-2 text-[12px] text-muted-foreground/75 transition-colors hover:bg-foreground/[0.04] hover:text-foreground"
+          >
+            {t("chat.showMore", { count: Math.min(40, remainingCount) })}
+          </button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function SessionRows({
+  items, showProject, locale, completingKeys, renamingKey, onBeginRename, onCommitRename, onCancelRename,
+  selectedKeys, onToggleSelect, onSelectSession, onTogglePin, onCompleteSession, onRequestDeleteMany,
+  onCreateTab, joinableGroups, onAttachPaneToTab, onDetachPaneFromTab, recentlyGroupedKeys,
+}: {
+  items: EnrichedSession[];
+  showProject: boolean;
+  locale?: string;
+  completingKeys: ReadonlySet<string>;
+  renamingKey: string | null;
+  onBeginRename: (item: EnrichedSession) => void;
+  onCommitRename: (key: string, title: string) => Promise<void>;
+  onCancelRename: () => void;
+  selectedKeys: ReadonlySet<string>;
+  onToggleSelect: (key: string) => void;
+  onSelectSession: (key: string) => void;
+  onTogglePin: (key: string) => void;
+  onCompleteSession: (key: string) => void;
+  onRequestDeleteMany: (items: SidebarDeleteItem[]) => void;
+  onCreateTab?: (paneKey: string) => void;
+  joinableGroups: DecoupledWorkbenchGroup[];
+  onAttachPaneToTab?: (tabKey: string, paneKey: string) => void;
+  onDetachPaneFromTab?: (tabKey: string, paneKey: string) => void;
+  recentlyGroupedKeys: ReadonlySet<string>;
+}) {
+  const { t } = useTranslation();
+  return (
       <ul>
-        {visibleSessions.map((item) => {
+        {items.map((item) => {
           const isRenaming = renamingKey === item.session.key;
           const completing = completingKeys.has(item.session.key);
           const canArchive = canArchiveSession(item);
@@ -1270,6 +1234,7 @@ function ProjectSection({
           const isSelected = selectedKeys.has(item.session.key);
           const isRecentlyGrouped = recentlyGroupedKeys.has(item.session.key);
           const hasSelection = selectedKeys.size > 0;
+          const showStatus = !hasSelection && (isLive || item.attention === "updated");
 
           const selectCircle = (
             <button
@@ -1312,21 +1277,15 @@ function ProjectSection({
                 )}
               >
                 {/* Left slot: 16px box aligns SessionStatusDot and selection circle on the exact same optical axis */}
-                <div className="flex h-4 w-4 shrink-0 items-center justify-center">
-                  {isSelected || hasSelection ? (
-                    selectCircle
-                  ) : isLive || item.attention === "updated" ? (
-                    <div className="relative flex h-4 w-4 items-center justify-center">
-                      <span className="inline-flex h-4 w-4 items-center justify-center transition-opacity duration-150 group-hover:opacity-0 group-focus-within:opacity-0">
-                        <SessionStatusDot state={item.attention} size="md" />
-                      </span>
-                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
-                        {selectCircle}
-                      </div>
-                    </div>
-                  ) : (
-                    selectCircle
-                  )}
+                <div className="relative flex h-4 w-4 shrink-0 items-center justify-center">
+                  {showStatus ? (
+                    <span className="absolute inset-0 inline-flex items-center justify-center transition-opacity duration-150 group-hover:opacity-0 group-focus-within:opacity-0">
+                      <SessionStatusDot state={item.attention} size="md" />
+                    </span>
+                  ) : null}
+                  <div className={cn("flex items-center justify-center", showStatus && "pointer-events-none opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100")}>
+                    {selectCircle}
+                  </div>
                 </div>
 
                 {/* Single Clean Title Line */}
@@ -1341,6 +1300,8 @@ function ProjectSection({
                     <button
                       data-mission-session-row={item.session.key}
                       type="button"
+                      onMouseEnter={hasSelection ? undefined : preloadThreadShellOnIntent}
+                      onFocus={hasSelection ? undefined : preloadThreadShellOnIntent}
                       onClick={(event) => {
                         if (hasSelection || event.metaKey || event.ctrlKey) {
                           event.preventDefault();
@@ -1359,6 +1320,11 @@ function ProjectSection({
                       <span className="min-w-0 truncate text-[14px] font-normal leading-[1.3] text-foreground/90 group-hover:text-foreground">
                         {item.title}
                       </span>
+                      {showProject ? (
+                        <span className="max-w-[min(8rem,35%)] shrink-0 truncate text-[12px] text-muted-foreground/55">
+                          {item.project.name}
+                        </span>
+                      ) : null}
                       {item.pinned ? <SubtlePinMark /> : null}
                       <AutomationProtectedBadge count={item.automationCount} compact />
                       <SplitGroupBadge title={item.workbenchTabTitle} className={cn(isRecentlyGrouped && "zen-done-pop text-foreground/80")} />
@@ -1368,16 +1334,21 @@ function ProjectSection({
 
                 {/* Right: Quiet time -> smooth hover actions (Archive, Pin, overflow) */}
                 {!isRenaming ? (
-                  <div className="relative flex h-7 shrink-0 items-center gap-1">
-                    <span className="text-[12px] tabular-nums text-muted-foreground/50 transition-opacity duration-150 media-hover:group-hover:opacity-0 media-hover:group-focus-within:opacity-0 media-hover:group-has-[[data-state=open]]:opacity-0">
+                  <div className="flex h-7 shrink-0 items-center gap-1 media-hover:grid media-hover:justify-items-end">
+                    <span className="text-[12px] tabular-nums text-muted-foreground/50 media-hover:col-start-1 media-hover:row-start-1 transition-opacity duration-150 media-hover:group-hover:opacity-0 media-hover:group-focus-within:opacity-0 media-hover:group-has-[[data-state=open]]:opacity-0">
                       {item.attention === "running" ? (
                         <RunningSessionElapsed startedAtSec={item.session.runStartedAt} />
+                      ) : item.attention === "recovery" ? (
+                        <span className="inline-flex items-center gap-1.5 text-amber-600/90 dark:text-amber-400/90">
+                          <span className="font-medium">{t("chat.activity.waiting")}</span>
+                          {item.updatedMs ? <SessionAge updatedMs={item.updatedMs} locale={locale} /> : null}
+                        </span>
                       ) : (
                         <SessionAge updatedMs={item.updatedMs} locale={locale} />
                       )}
                     </span>
 
-                    <div className="flex items-center gap-0.5 transition-all duration-150 media-hover:pointer-events-none media-hover:absolute media-hover:right-0 media-hover:translate-x-1 media-hover:opacity-0 media-hover:group-hover:pointer-events-auto media-hover:group-hover:translate-x-0 media-hover:group-hover:opacity-100 media-hover:group-focus-within:pointer-events-auto media-hover:group-focus-within:translate-x-0 media-hover:group-focus-within:opacity-100 media-hover:group-has-[[data-state=open]]:pointer-events-auto media-hover:group-has-[[data-state=open]]:translate-x-0 media-hover:group-has-[[data-state=open]]:opacity-100">
+                    <div className="flex items-center gap-0.5 transition-all duration-150 media-hover:pointer-events-none media-hover:col-start-1 media-hover:row-start-1 media-hover:translate-x-1 media-hover:opacity-0 media-hover:group-hover:pointer-events-auto media-hover:group-hover:translate-x-0 media-hover:group-hover:opacity-100 media-hover:group-focus-within:pointer-events-auto media-hover:group-focus-within:translate-x-0 media-hover:group-focus-within:opacity-100 media-hover:group-has-[[data-state=open]]:pointer-events-auto media-hover:group-has-[[data-state=open]]:translate-x-0 media-hover:group-has-[[data-state=open]]:opacity-100">
                       {canArchive ? (
                         <HoverHint content={t("chat.archive")} side="top">
                           <button
@@ -1488,17 +1459,5 @@ function ProjectSection({
           );
         })}
       </ul>
-      {remainingCount > 0 ? (
-        <div className="pt-1">
-          <button
-            type="button"
-            onClick={() => setVisibleLimit((limit) => limit + 40)}
-            className="inline-flex h-8 items-center rounded-lg px-2 text-[12px] text-muted-foreground/75 transition-colors hover:bg-foreground/[0.04] hover:text-foreground"
-          >
-            {t("chat.showMore", { count: Math.min(40, remainingCount) })}
-          </button>
-        </div>
-      ) : null}
-    </section>
   );
 }
