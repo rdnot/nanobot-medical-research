@@ -6,6 +6,8 @@ vi.mock("@/components/remote/HostSwitcher", () => ({
   HostSwitcher: () => <button type="button" aria-label="Switch host">Host</button>,
 }));
 
+vi.mock("@/components/thread/lazy-thread-shell", () => ({ preloadThreadShellOnIntent: vi.fn() }));
+import { preloadThreadShellOnIntent } from "@/components/thread/lazy-thread-shell";
 import { MissionControlView, type MissionControlViewProps } from "@/components/session/MissionControlView";
 import { WorkspaceTopBar, type WorkspaceTopBarProps } from "@/components/session/WorkspaceTopBar";
 import i18n from "@/i18n";
@@ -96,6 +98,21 @@ function buildFixture(extra: ChatSummary[] = [], options: Partial<SessionIntelli
 describe("MissionControlView & WorkspaceTopBar", () => {
   afterEach(() => {
     cleanup();
+  });
+
+  it("warms the shared chat view on navigation intent without opening or selecting the session", async () => {
+    const props = missionProps();
+    const user = userEvent.setup();
+    vi.mocked(preloadThreadShellOnIntent).mockClear();
+    render(<MissionControlView {...props} />);
+    const row = screen.getByRole("button", { name: /^Fix arm64 cache/ });
+    expect(preloadThreadShellOnIntent).not.toHaveBeenCalled();
+    await user.hover(row);
+    fireEvent.focus(row);
+    expect(preloadThreadShellOnIntent).toHaveBeenCalledTimes(2);
+    expect(props.onSelectSession).not.toHaveBeenCalled();
+    await user.click(row);
+    expect(props.onSelectSession).toHaveBeenCalledWith("websocket:alpha-ready");
   });
 
   it("surfaces running & ready-to-review attention cards, smart cleanup archive, and separate Done tab", async () => {
@@ -217,7 +234,17 @@ describe("MissionControlView & WorkspaceTopBar", () => {
     const props = missionProps();
     render(<MissionControlView {...props} />);
     await user.keyboard("j");
-    expect(screen.getByRole("button", { name: /Deploy ingress controller/ })).toHaveFocus();
+    const runningTitle = screen.getByRole("button", { name: "Deploy ingress controller infra" });
+    expect(runningTitle).toHaveFocus();
+    await user.tab({ shift: true });
+    const runningSelect = screen.getByRole("button", { name: "Select: Deploy ingress controller" });
+    await user.keyboard(" ");
+    expect(runningSelect).toHaveFocus();
+    expect(runningSelect).toHaveAttribute("aria-pressed", "true");
+    await user.keyboard(" ");
+    expect(runningSelect).toHaveAttribute("aria-pressed", "false");
+    await user.tab();
+    expect(runningTitle).toHaveFocus();
     await user.keyboard("ej{Enter}");
     expect(props.onSelectSession).toHaveBeenCalledWith("websocket:alpha-ready");
     expect(props.onArchiveMany).not.toHaveBeenCalled();
@@ -249,16 +276,17 @@ describe("MissionControlView & WorkspaceTopBar", () => {
     expect(last).not.toHaveFocus();
   });
 
-  it("excludes running and recovery sessions from both project-row and batch archive", async () => {
+  it("offers actions for running and waiting sessions in All without allowing them to be archived", async () => {
     const user = userEvent.setup();
     const props = missionProps();
     render(<MissionControlView {...props} intelligence={buildFixture([], { recoveryChatIds: ["alpha-ready"] })} />);
-    await user.click(screen.getByRole("tab", { name: "infra" }));
-    for (const title of ["Fix arm64 cache", "Deploy ingress controller"]) {
+    for (const [title, key] of [["Fix arm64 cache", "websocket:alpha-ready"], ["Deploy ingress controller", "websocket:alpha-run"]]) {
       const row = screen.getByText(title).closest("li")!;
       await user.click(within(row).getByRole("button", { name: `Topic actions for ${title}` }));
       expect(screen.queryByRole("menuitem", { name: "Archive" })).not.toBeInTheDocument();
-      await user.keyboard("{Escape}");
+      await user.click(screen.getByRole("menuitem", { name: "Pin" }));
+      expect(props.onTogglePin).toHaveBeenLastCalledWith(key);
+      expect(props.onSelectSession).not.toHaveBeenCalled();
       await user.click(within(row).getByRole("button", { name: `Select: ${title}` }));
     }
     expect(screen.getByRole("button", { name: "Archive" })).toBeDisabled();
@@ -355,7 +383,7 @@ describe("MissionControlView & WorkspaceTopBar", () => {
     return <WorkspaceTopBar view="chat" intelligence={intelligence} theme="light"
       activeSession={activeSession} activeTemporaryTitle={null} mobile={false} activeDialogues={[]}
       visibleSessionKeys={new Set([activeSession.session.key])} onOpenOverview={vi.fn()}
-      onSelectSession={vi.fn()} onNewChat={vi.fn()} onDoneSession={vi.fn()} onOpenSearch={vi.fn()}
+      onSelectSession={vi.fn()} onRequestRename={vi.fn()} onNewChat={vi.fn()} onArchiveSession={vi.fn()} onOpenSearch={vi.fn()}
       onOpenApps={vi.fn()} onOpenAutomations={vi.fn()} onOpenSettings={vi.fn()} onToggleTheme={vi.fn()}
       {...overrides} />;
   }
@@ -364,10 +392,10 @@ describe("MissionControlView & WorkspaceTopBar", () => {
     await i18n.changeLanguage("fr");
     const user = userEvent.setup();
     const key = "websocket:alpha-run";
-    const onDoneSession = vi.fn();
+    const onArchiveSession = vi.fn();
     const view = (options: Partial<SessionIntelligenceOptions>) => {
       const intelligence = buildFixture([], { activeKey: key, ...options });
-      return topBar({ intelligence, activeSession: intelligence.byKey.get(key)!, visibleSessionKeys: new Set([key]), onDoneSession });
+      return topBar({ intelligence, activeSession: intelligence.byKey.get(key)!, visibleSessionKeys: new Set([key]), onArchiveSession });
     };
     const mounted = render(view({ runningChatIds: ["alpha-run"] }));
     const archive = { name: "Archiver la session" };
@@ -386,7 +414,7 @@ describe("MissionControlView & WorkspaceTopBar", () => {
     expect(screen.getByRole("button", archive)).toBeVisible();
     await openOverflow();
     await user.click(screen.getByRole("menuitem", archive));
-    expect(onDoneSession).toHaveBeenCalledWith(key);
+    expect(onArchiveSession).toHaveBeenCalledWith(key, true);
   });
 
   it("keeps the same active conversations reachable in both split and single-pane chat", async () => {
@@ -400,10 +428,8 @@ describe("MissionControlView & WorkspaceTopBar", () => {
         reason: item.attention === "running" ? "running" : "updated" })),
     });
     const mounted = render(view(panes.map(pane => pane.session.key)));
-    const button = () => screen.getByRole("button", { name: "Active conversations: 2" });
-    expect(button()).toBeVisible();
+    expect(within(screen.getByRole("region", { name: "Active conversations" })).getAllByRole("listitem")).toHaveLength(2);
     mounted.rerender(view([active.session.key]));
-    await userEvent.click(button());
     await userEvent.click(screen.getByRole("button", { name: /Deploy ingress controller/ }));
     expect(onSelectSession).toHaveBeenCalledWith("websocket:alpha-run");
   });
