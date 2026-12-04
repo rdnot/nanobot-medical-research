@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "@/App";
+import { openOverview } from "./open-overview";
 import { ThreadMessageCache } from "@/lib/thread-message-cache";
 import { FilePreviewStore } from "@/hooks/useFilePreviewState";
 import type { InboundEvent, Outbound } from "@/lib/types";
@@ -80,13 +81,6 @@ function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function ensureOverviewOpen() {
-  if (!screen.queryByTestId("mission-control-view")) {
-    fireEvent.click(screen.getByTestId("topbar-overview-button"));
-  }
-  return screen.getByTestId("mission-control-view");
-}
-
 function ensureSwitcherOpen() {
   if (!screen.queryByTestId("topbar-session-switcher-popover")) {
     fireEvent.pointerDown(screen.getByTestId("topbar-session-switcher"), { button: 0 });
@@ -133,12 +127,17 @@ async function selectTopic(name: string) {
     fireEvent.click(screen.getByTestId("topbar-new-chat-button"));
     return;
   }
+  const activeClose = within(screen.getByTestId("workspace-top-bar")).queryByRole("button", { name });
+  if (name.startsWith("Close temporary chat:") && activeClose) {
+    fireEvent.click(activeClose);
+    return;
+  }
   if (name.startsWith("Close temporary chat:") && screen.queryByTestId("topbar-session-switcher")) {
     const popover = ensureSwitcherOpen();
     fireEvent.click(findTopicButton(popover, name));
     return;
   }
-  const overview = ensureOverviewOpen();
+  const overview = await openOverview();
   const rows = Array.from(overview.querySelectorAll<HTMLButtonElement>("button[data-mission-session-row]"));
   const row = rows.find(node => within(node).queryByText(name, { exact: true }));
   fireEvent.click(row ?? findTopicButton(overview, name));
@@ -497,6 +496,9 @@ describe("temporary chat navigation", () => {
     await selectTopic("Count from one to three");
     await waitFor(() => expect(window.location.hash).toBe(`#/temporary/${chatId}`));
 
+    expect(TestSocket.current.sent.filter(frame => frame.type === "update_active_dialogue")).toEqual([
+      { type: "update_active_dialogue", key: "websocket:regular", viewed: true, unread: false },
+    ]);
     expect(within(screen.getByTestId("thread-message-region")).getByText(
       "Count from one to three",
     )).toBeInTheDocument();

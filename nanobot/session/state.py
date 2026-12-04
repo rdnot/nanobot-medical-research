@@ -56,9 +56,10 @@ class SessionState:
     Operations load and change private state under the store transaction lock.
     Only detached reads leave this boundary. Model calls, tool execution, and
     event publication must happen outside these short operations.
-    One writer queues SQLite mutations before they can compete for its lock;
-    readers use separate worker connections. Ordered operations retain key and
-    barrier ordering; display snapshots can read already committed metadata.
+    One writer queues logical mutations; readers use separate worker connections.
+    Ordered operations retain key and barrier ordering; display snapshots can
+    read already committed metadata. Physical archive maintenance is opportunistic
+    and commits only if the store still finds the same eligible data.
     """
 
     def __init__(
@@ -875,6 +876,28 @@ class SessionState:
             write=False,
         )
 
+    async def _try_archive_operation(self, operation: Callable[[], _T], *, skipped: _T) -> _T:
+        self._bind_loop()
+        if self._closed or self._pending:
+            return skipped
+        # Compression can take longer than an ordinary session operation. Use
+        # short-lived store connections off the foreground executors; count it
+        # for shutdown, but never consume admission capacity or a key barrier.
+        task = asyncio.create_task(asyncio.to_thread(operation))
+        self._pending.add(task)
+        try:
+            return await shield_and_drain(task)
+        finally:
+            self._pending.discard(task)
+
+    async def archive_candidates(self, cutoff: str) -> list[str]:
+        """Discover cold work, or return an empty batch when the owner is busy."""
+        return await self._try_archive_operation(lambda: self._store.archive_candidates(cutoff), skipped=[])
+
+    async def compress_archived(self, key: str, cutoff: str) -> bool:
+        """Try one physical storage unit without queuing behind foreground work."""
+        return await self._try_archive_operation(lambda: self._store.compress_archived(key, cutoff), skipped=False)
+
     async def archives_imported(self) -> bool:
         if not self._archives_imported and await self._execute(
             None, self._store.archives_imported, operation_name="archives_imported",
@@ -935,6 +958,7 @@ class SessionState:
 
     async def query_metadata(
         self, project: Callable[[list[dict[str, Any]]], _T], *, archived: bool | None = None,
+        keys: Sequence[str] | None = None,
     ) -> _T:
         """Read one committed display snapshot without waiting for active turns.
 
@@ -945,7 +969,7 @@ class SessionState:
         context = copy_context()
 
         def read() -> _T:
-            return context.run(project, self._store.list_metadata(archived=archived))
+            return context.run(project, self._store.list_metadata(archived=archived, keys=keys))
 
         async def query() -> _T:
             return await self._run_operation(read, write=False)

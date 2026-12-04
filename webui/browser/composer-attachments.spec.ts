@@ -84,7 +84,11 @@ test("locates two same-named pasted images before sending and in the sent senten
   await expect(target).toBeFocused();
   await expect(page.getByRole("tooltip")).toContainText("chart.png");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
-  await page.getByRole("button", { name: "[Image #2: chart.png]", exact: true }).click();
+  const sentRef = page.getByRole("button", { name: "[Image #2: chart.png]", exact: true });
+  await sentRef.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("[Image #2: chart.png]");
+  await expect(sentRef).not.toHaveAttribute("title");
+  await sentRef.click();
   await expect(page.locator(":focus img")).toHaveAttribute("src", "/api/media/edit/chart.png");
   await page.getByRole("button", { name: "[Image #1: chart.png]", exact: true }).click();
   await expect(page.locator(":focus img")).toHaveAttribute("src", "/api/media/keep/chart.png");
@@ -137,7 +141,7 @@ for (const { width, dark, variant } of [
       await expect(notes).toBeFocused();
       await expect(notes).toHaveCSS("outline-style", "solid");
       const document = chips.filter({ has: page.getByRole("button", { name: "report.pdf", exact: true }) });
-      await expect(document).toHaveText("PDF");
+      await expect(document).toHaveText("pdf");
       await expect(document.getByRole("button", { name: "report.pdf", exact: true })).toHaveAccessibleDescription(`${files[3].buffer.byteLength} B`);
       const documentBox = (await document.boundingBox())!;
       expect(documentBox.width).toBe(96);
@@ -175,7 +179,7 @@ test("shows a readable error card and allows removal of a corrupt image", async 
   const broken = Buffer.from("not a PNG image");
   await page.locator('input[type="file"]').setInputFiles({ name: "broken.png", mimeType: "image/png", buffer: broken });
   const chip = page.getByTestId("composer-chip");
-  await expect(chip.getByRole("button", { name: "broken.png", exact: true })).toHaveText("PNG");
+  await expect(chip.getByRole("button", { name: "broken.png", exact: true })).toHaveText("png");
   await expect(chip.getByText("File doesn't look like a real image", { exact: true })).toBeVisible();
   await expectAttachmentDetails(page, chip, "broken.png");
   await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeDisabled();

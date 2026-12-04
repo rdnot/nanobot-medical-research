@@ -16,7 +16,10 @@ const THREAD_HISTORY = canonicalThreadPayload({
 
 test("custom background clears the top bar, reveals overview, and frosts the overview header on scroll", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.addInitScript(() => localStorage.setItem("nanobot.locale", "en"));
+  await page.addInitScript(() => {
+    localStorage.setItem("nanobot.locale", "en");
+    localStorage.setItem("nanobot-webui.active-dialogues-panel", JSON.stringify({ pinned: true }));
+  });
   const sessions = Array.from({ length: 24 }, (_, index) => ({
     key: `websocket:topic-${index}`,
     title: `Background surface topic ${index + 1}`,
@@ -103,4 +106,31 @@ test("custom background clears the top bar, reveals overview, and frosts the ove
   await page.getByTestId("topbar-overview-button").click();
   await expect(overview).toBeVisible();
   expect(await overview.evaluate((element) => getComputedStyle(element).backgroundColor)).toMatch(/^rgb\(/);
+});
+
+test("capability forms share the dialog glass and keep the selected option under the pointer", async ({ page }) => {
+  await page.goto("/browser/fixture.html?case=skeleton-additions&section=capabilities&lang=en");
+  const feature = page.getByRole("region", { name: "Image generation" });
+  const card = feature.locator(".settings-group");
+  await expect(card).toHaveCSS("background-color", /^rgb\(/);
+  await feature.getByRole("button", { name: "Configure" }).click();
+  const dialog = page.getByRole("dialog", { name: "Image generation" });
+  const form = dialog.locator(".settings-group").first();
+  await expect(form).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(dialog).toHaveCSS("backdrop-filter", /blur\(/);
+  await dialog.getByRole("combobox", { name: "1:1", exact: true }).click();
+  await expect(page.locator('[role="option"]:hover')).toHaveText("1:1");
+  await page.keyboard.press("Escape");
+
+  await page.evaluate(() => {
+    document.documentElement.classList.add("dark");
+    document.documentElement.dataset.customBackground = "";
+  });
+  await expect(form).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(form).toHaveCSS("backdrop-filter", "none");
+  await page.emulateMedia({ contrast: "more" });
+  await expect(dialog).toHaveCSS("background-color", /^rgb\(/);
+  await expect(dialog).toHaveCSS("backdrop-filter", "none");
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCSS("background-color", /^rgba\(/);
 });

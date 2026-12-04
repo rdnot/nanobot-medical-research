@@ -1279,6 +1279,28 @@ describe("AgentActivityCluster", () => {
     expect(screen.queryByText(/run_cli_app/)).not.toBeInTheDocument();
   });
 
+  it("shows a successful CLI retry without hiding the failed attempt", () => {
+    const call = { name: "run_cli_app", arguments: { name: "github", args: ["status"] } };
+    const read = { name: "read_file", arguments: { path: "README.md" } };
+    const message: UIMessage = {
+      id: "retry", role: "tool", kind: "trace", createdAt: 1, content: "",
+      traces: ['run_cli_app({"name":"github","args":["status"]})', 'read_file({"path":"README.md"})'],
+      toolEvents: [
+        { ...call, call_id: "first", phase: "error" },
+        { ...read, call_id: "read", phase: "end" },
+        { ...call, call_id: "retry", phase: "start" },
+        { ...call, call_id: "retry", phase: "end" },
+      ],
+    };
+    render(<AgentActivityCluster messages={[message]} isTurnStreaming hasBodyBelow={false} />);
+
+    expect(screen.getByTestId("activity-line")).toHaveAttribute("aria-label", "Used GitHub, status");
+    openLiveActivity();
+    expect(screen.getAllByTestId("activity-line").map((row) => row.getAttribute("aria-label") ?? row.textContent)).toEqual([
+      "Could not use GitHub, status", "Read file README.md", "Used GitHub, status",
+    ]);
+  });
+
   it("keeps CLI rows in chronological trace order", () => {
     const cliArgs = { name: "blender", args: ["project", "new"], json: true };
     const cliLine = `run_cli_app(${JSON.stringify(cliArgs)})`;
@@ -1469,7 +1491,6 @@ describe("AgentActivityCluster", () => {
     expect(screen.queryByText(/signed-secret|secret1234|url-secret/)).not.toBeInTheDocument();
     expect(screen.getByLabelText("Searched the web, release notes access_token=<redacted>")).toBeInTheDocument();
     expect(screen.getByText("Release <redacted>")).toBeInTheDocument();
-    expect(screen.getByText("Release <redacted>").closest("a")).toHaveClass("text-content-link", "hover:text-content-link-hover");
     expect(screen.getByText("Release <redacted>").closest("a")).toHaveAttribute(
       "href",
       "https://example.com/release",
@@ -2122,7 +2143,7 @@ describe("AgentActivityCluster", () => {
     expect(screen.queryByText(/\[Errno 13\]/)).not.toBeInTheDocument();
   });
 
-  it("keeps repeated edits for the same path as separate actions", () => {
+  it("shows the net patch for repeated edits, including a failed attempt", () => {
     localStorage.setItem(
       "nanobot-webui.settings-preferences",
       JSON.stringify({ fileEditDisplayMode: "diff" }),
@@ -2174,6 +2195,10 @@ describe("AgentActivityCluster", () => {
                 deleted: 6,
                 approximate: false,
                 status: "done",
+                turn_diff: { added: 2, deleted: 1, diff: unifiedFileDiff([
+                  "--- minecraft-fps/index.html", "+++ minecraft-fps/index.html",
+                  "@@ -1,1 +1,2 @@", "-const fps = 30;", "+const fps = 60;", "+start();",
+                ]) },
                 diff: unifiedFileDiff([
                   "--- minecraft-fps/index.html",
                   "+++ minecraft-fps/index.html",
@@ -2193,22 +2218,10 @@ describe("AgentActivityCluster", () => {
       );
       fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
 
-      const fileRefs = screen.getAllByTestId("activity-file-reference");
-      expect(fileRefs).toHaveLength(3);
-      expect(fileRefs.every((ref) => ref.textContent?.includes("minecraft-fps/index.html"))).toBe(true);
-      const failedRow = screen.getByRole("img", { name: "Could not edit" }).closest(
-        '[data-testid="activity-step"]',
-      );
-      expect(failedRow).toBeInTheDocument();
-      expect(failedRow).not.toHaveAttribute("title");
-      expect(screen.queryByText("patch failed")).not.toBeInTheDocument();
-      expect(screen.getAllByTestId("file-edit-diff")).toHaveLength(2);
-      expect(screen.getByText("<canvas />")).toBeInTheDocument();
-      expect(screen.getByText("const fps = 60;")).toBeInTheDocument();
-      expect(screen.getAllByText("+2").length).toBeGreaterThan(0);
-      expect(screen.getAllByText("-1").length).toBeGreaterThan(0);
-      expect(screen.getAllByText("+6").length).toBeGreaterThan(0);
-      expect(screen.getAllByText("-6").length).toBeGreaterThan(0);
+      expect(screen.getByTestId("activity-file-reference")).toHaveTextContent("minecraft-fps/index.html");
+      expect(screen.getByTestId("file-edit-diff")).toHaveTextContent("const fps = 60;");
+      expect(screen.getByTestId("activity-diff-pair")).toHaveTextContent("+2-1");
+      expect(screen.queryByRole("button", { name: /View details/i })).not.toBeInTheDocument();
     } finally {
       localStorage.removeItem("nanobot-webui.settings-preferences");
     }
@@ -2254,9 +2267,9 @@ describe("AgentActivityCluster", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
 
-    expect(screen.getByRole("img", { name: "Edited" })).toBeInTheDocument();
+    expect(screen.getByTestId("activity-file-reference")).toHaveTextContent("src/app.tsx");
     expect(screen.getByRole("img", { name: "Could not edit" })).toBeInTheDocument();
-    expect(screen.getAllByTestId("activity-file-reference")).toHaveLength(2);
+    expect(screen.getByTestId("activity-diff-pair")).toHaveTextContent("+1-0");
   });
 
   it("keeps tool event embeds out of the flat activity list", () => {

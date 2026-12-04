@@ -133,7 +133,7 @@ from nanobot.webui.transcript import (
     build_webui_trace_detail_response,
     webui_transcript_revision,
 )
-from nanobot.webui.workspace_browser import browse_workspace_directories
+from nanobot.webui.workspace_browser import browse_workspace_directories, workspace_locations
 from nanobot.webui.workspaces import WebUIWorkspaceController
 
 _SLOW_WEBUI_HTTP_LOG_MS = 1_000
@@ -351,6 +351,7 @@ class GatewayHTTPHandler:
         channel_runtime_status: Callable[[], dict[str, Any]] | None = None,
         mcp_runtime_snapshot: Callable[[], MCPRuntimeSnapshot] | None = None,
         mcp_reload: Callable[[], Awaitable[dict[str, Any]]] | None = None,
+        mcp_apply_proxy: Callable[[str, str], None] | None = None,
         image_generation_reload: Callable[[], Awaitable[dict[str, Any]]] | None = None,
         skill_state_action: Callable[[set[str]], None] | None = None,
         recovery_action: (
@@ -407,6 +408,7 @@ class GatewayHTTPHandler:
             channel_runtime_status=channel_runtime_status,
             mcp_runtime_snapshot=mcp_runtime_snapshot,
             mcp_reload=mcp_reload,
+            mcp_apply_proxy=mcp_apply_proxy,
             image_generation_reload=image_generation_reload,
             mcp_oauth_redirect_uri=self._mcp_oauth_redirect_uri,
         )
@@ -769,7 +771,7 @@ class GatewayHTTPHandler:
         return f"{scheme}://{host}{expected_path}"
 
     def _mcp_oauth_redirect_uri(self, headers: Any) -> str:
-        from nanobot.agent.tools.mcp_oauth import MCP_OAUTH_CALLBACK_PATH
+        from nanobot.agent.tools.mcp_oauth_contract import MCP_OAUTH_CALLBACK_PATH
 
         public_ws_url = urlsplit(self._bootstrap_ws_url(headers))
         scheme = "https" if public_ws_url.scheme == "wss" else "http"
@@ -916,7 +918,7 @@ class GatewayHTTPHandler:
         )
         if session is None:
             return _http_error(404, "session not found")
-        return _http_json_response(session_context_payload(session))
+        return _http_json_response(await asyncio.to_thread(session_context_payload, session))
 
     async def _handle_sessions_archive(self, payload: dict[str, Any]) -> MutationResult:
         keys, archived = payload.get("keys"), payload.get("archived")
@@ -1374,11 +1376,10 @@ class GatewayHTTPHandler:
     def _handle_workspaces(self, connection: Any, request: WsRequest) -> Response:
         if not self.check_api_token(request):
             return _http_error(401, "Unauthorized")
-        return _http_json_response(
-            self.workspaces.payload(
-                can_change_project=True,  # This HTTP route requires owner API authentication.
-            )
-        )
+        payload = self.workspaces.payload(can_change_project=True)  # Owner API authentication above.
+        if _query_first(_parse_query(request.path), "locations") == "1":
+            payload["locations"] = workspace_locations()
+        return _http_json_response(payload)
 
     def _handle_workspace_favorite(self, payload: dict[str, Any]) -> MutationResult:
         try:

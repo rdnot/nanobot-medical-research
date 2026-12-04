@@ -20,6 +20,8 @@ With the official installer, the gateway stays running in the background after y
 
 To sign in from another browser on the same machine, copy the **complete login link** printed in the terminal (shaped like `http://127.0.0.1:8765/#...`, including everything after `#`)—the bare address without the `#...` token will not sign a new browser in. Keep that link private. Use `nanobot webui --no-open` to print the link without launching a browser.
 
+In the nanobot desktop app, the native window signs in to its own gateway for you, so Settings has no **Sign out** action for that connection. A browser tab connected to the same gateway can still sign out. Remote connections and model-provider accounts have their own controls.
+
 <details>
 <summary>Manual configuration for the local WebUI</summary>
 
@@ -45,6 +47,8 @@ Localhost access does not require a browser password by default. To require a pa
 On a local macOS desktop, `nanobot webui` adds a Dock shortcut to your running WebUI (`--no-dock` disables it). Quitting or hiding the Dock icon only hides the shortcut; it does not stop the gateway or running tasks.
 
 ## Overview
+
+In a Mac desktop window with the red, yellow, and green buttons next to the toolbar, drag the window by the empty space between controls. The cat opens the overview, and toolbar buttons keep their usual actions. In a browser, use the browser's own title bar to move its window.
 
 | Area | What you can do |
 |---|---|
@@ -86,7 +90,7 @@ Selecting a pane targets the composer at that topic. Grouping only arranges pane
 
 Use **Active conversations** to return to a conversation, even one already visible in a pane. Each row shows why it is there, such as a reply in progress or a new reply waiting. Status changes keep a conversation in place; new entries appear at the bottom. Archiving a conversation removes it from the list. When you archive the conversation you're viewing, you stay in the same split group if another pane remains. Otherwise, nanobot opens the first conversation in panel order from the same project that needs attention or has a new reply. If none qualifies, you return to Overview.
 
-Selecting a conversation keeps it on the list for 8 hours after your last selection (**Recently viewed**). Refreshing the page or leaving the conversation open in the background does not restart those 8 hours. Messaging has a separate 30-minute window (**Recently active**) measured from the last message, not the last selection.
+Opening a saved conversation on your computer also adds it to the list on your phone if both are connected to the same gateway. Refreshing or switching devices preserves the order. Opening an existing entry keeps its place and renews its 8-hour **Recently viewed** window; a page refresh or an open background tab does not. Messaging has a separate 30-minute **Recently active** window. Temporary conversations stay on the device where you started them.
 
 On desktop, the panel appears automatically when there are active conversations and disappears when the list is empty. Choose **Unpin panel** to use the count in the top bar instead. If you choose **Pin panel** yourself, the panel stays open even when empty. Drag its header or use the arrow keys on the six-dot handle to move it. The browser remembers your choice and the panel position. On mobile, tap the count to open the list.
 
@@ -109,7 +113,7 @@ The composer supports text, images, documents, videos, voice input, slash comman
 
 ## Workspace and Access
 
-Click the workspace picker when starting a new topic to browse folders on the nanobot host, jump to recent or starred projects, or enter a path directly (`Cmd/Ctrl+Shift+G`). Changes apply when you click **Confirm**. Saved topics keep their project folder fixed; start a new topic to work in a different project.
+The workspace picker opens at the current project. Use the sidebar to start from your home folder, a saved project, or **Desktop** when available. On Windows, open **This PC** in the sidebar, then choose a drive by name and letter in the main pane. Unnamed fixed disks use **Local Disk**. Other drives remain available by letter without probing disconnected devices for a label. On macOS and Linux, click the computer name to browse from the root. The house icon opens your home folder, labeled with its folder name on macOS and **Home** on Linux. These locations belong to the computer running nanobot, even when you connect from another device. To type a path, click the pencil in the address bar or press `Cmd/Ctrl+L`. Choose a suggested folder with the mouse or ↑/↓, then Tab to continue typing or Enter to browse. Only **Confirm** changes the project. Saved topics keep their project folder fixed; start a new topic to work in a different project.
 
 Selecting a project folder sets the working directory for files and shell commands without changing your agent's identity or memory:
 
@@ -196,7 +200,7 @@ Create automations from the topic where you want replies delivered. Local trigge
 
 ## Settings and Updates
 
-Settings that require a gateway restart are clearly marked in the WebUI.
+Saving settings does not restart the gateway or disconnect your chat. Run limits apply to newly started work; web search, fetching, and image generation can pick up changes without restarting nanobot. If a setting still needs a restart (for example, a new gateway port or freshly installed channel dependencies), restart when convenient. You can keep using unrelated channels and settings in the meantime. Reverting a pending configuration change clears its notice. Editing the same runtime fields in the gateway’s configuration file uses the same rules.
 
 - **Appearance:** Choose **System**, **Light**, or **Dark** theme, pick a reading text size (Small, Standard, Large, or custom 14–28 px), choose how much activity/diff detail to show, or set a custom background image (**Settings → Appearance → Background**—PNG, JPEG, or WebP up to 6 MiB, with adjustable blur and fade).
 - **Notifications:** Open **Settings → Notifications** to turn on **Browser notifications** (alerts you when a background task finishes or needs attention; click **Test notification** to verify) and **Completion sound**. Works on localhost or HTTPS (on iPhone/iPad, open from the Home Screen).

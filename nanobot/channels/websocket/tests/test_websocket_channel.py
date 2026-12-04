@@ -50,8 +50,9 @@ from nanobot.channels.websocket.runtime import (
 )
 from nanobot.command.builtin import cmd_dream
 from nanobot.command.router import CommandContext
+from nanobot.config.live_settings import SettingsStore
 from nanobot.config.loader import load_config, save_config
-from nanobot.config.schema import Config, ModelAPIConfig, ModelPresetConfig
+from nanobot.config.schema import AgentDefaults, Config, ModelAPIConfig, ModelPresetConfig
 from nanobot.pairing.events import PairingChanged
 from nanobot.providers.base import LLMUsage
 from nanobot.runtime_context import RUNTIME_CONTEXT_INPUT_META, WEBUI_QUOTE_SOURCE
@@ -2843,45 +2844,20 @@ async def test_send_file_edit_progress_uses_file_edit_event() -> None:
     mock_ws = AsyncMock()
     channel._attach(mock_ws, "chat-1")
 
+    edit = {
+        "version": 1, "phase": "end", "call_id": "call-2", "tool": "write_file",
+        "path": "src/app.py", "added": 1, "deleted": 1, "approximate": False, "status": "done",
+        "turn_diff": {"added": 0, "deleted": 0},
+    }
     await channel.send(OutboundMessage(
         channel="websocket",
         chat_id="chat-1",
         content="",
-        event=ProgressEvent(
-            file_edit_events=[
-                {
-                    "version": 1,
-                    "phase": "start",
-                    "call_id": "call-1",
-                    "tool": "write_file",
-                    "path": "src/app.py",
-                    "added": 12,
-                    "deleted": 2,
-                    "approximate": True,
-                    "status": "editing",
-                }
-            ],
-        ),
+        event=ProgressEvent(file_edit_events=[edit]),
     ))
 
     payload = json.loads(mock_ws.send.await_args.args[0])
-    assert payload == {
-        "event": "file_edit",
-        "chat_id": "chat-1",
-        "edits": [
-            {
-                "version": 1,
-                "phase": "start",
-                "call_id": "call-1",
-                "tool": "write_file",
-                "path": "src/app.py",
-                "added": 12,
-                "deleted": 2,
-                "approximate": True,
-                "status": "editing",
-            }
-        ],
-    }
+    assert payload == {"event": "file_edit", "chat_id": "chat-1", "edits": [edit]}
 
 
 @pytest.mark.asyncio
@@ -3624,6 +3600,13 @@ async def test_deferred_dream_reply_is_delivered_and_replayed_after_command_turn
             assert replay[key] == reply[key]
 
 
+def _restart_agent(monkeypatch, restarted):
+    # Keep every process-level action inside the test, including unexpected restart modes.
+    monkeypatch.setattr("nanobot.command.builtin.os", SimpleNamespace(execv=lambda *_: restarted.set()))
+    monkeypatch.setattr("nanobot.command.builtin.subprocess", SimpleNamespace())
+    return SimpleNamespace(settings_store=SettingsStore.from_defaults(AgentDefaults(), restart_mode="exec"))
+
+
 @pytest.mark.asyncio
 async def test_restart_waits_for_websocket_confirmation_write(monkeypatch) -> None:
     from nanobot.channels.manager import ChannelManager
@@ -3636,7 +3619,7 @@ async def test_restart_waits_for_websocket_confirmation_write(monkeypatch) -> No
         writing.set()
         await release.wait()
 
-    monkeypatch.setattr("nanobot.command.builtin.os.execv", lambda *_: restarted.set())
+    agent = _restart_agent(monkeypatch, restarted)
     monkeypatch.setattr("nanobot.command.builtin.set_restart_notice_to_env", lambda **_: None)
     channel = _ch(MessageBus())
     socket = AsyncMock()
@@ -3644,7 +3627,7 @@ async def test_restart_waits_for_websocket_confirmation_write(monkeypatch) -> No
     channel._attach(socket, "control")
     msg = InboundMessage("websocket", "user", "control", "/restart")
     context = CommandContext(msg=msg, session=None, key=msg.session_key, raw=msg.content,
-                             loop=cast(Any, SimpleNamespace(restart_mode="exec")))
+                             loop=cast(Any, agent))
     try:
         await ChannelManager._send_once(channel, await cmd_restart(context))
         await asyncio.wait_for(writing.wait(), 2)

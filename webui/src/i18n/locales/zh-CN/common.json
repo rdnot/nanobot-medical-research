@@ -365,7 +365,8 @@
     "loading": {
       "connecting": "正在连接 nanobot",
       "boot": "正在加载 nanobot",
-      "failed": "无法加载此页面。请返回，或刷新页面重试。"
+      "failed": "此页面未能加载。",
+      "reloadPage": "刷新页面"
     },
     "error": {
       "title": "无法连接到 nanobot",
@@ -1150,7 +1151,7 @@
       "finishingConnection": "正在完成连接",
       "activatingTools": "正在启用工具",
       "connected": "已连接。",
-      "connectionFailed": "连接失败。",
+      "connectionFailed": "连接失败",
       "connectionCancelled": "已取消连接。",
       "reloadFailed": "已登录，但 nanobot 无法连接这些工具。请尝试重启 nanobot。",
       "oauthFailed": "无法连接，请重新登录。",
@@ -1176,6 +1177,7 @@
       "selectedCount": "已启用 {{count}} 个",
       "noMatchingTools": "没有匹配的工具",
       "applyChanges": "保存更改",
+      "requestTimeout": "请求超时",
       "connectionDetails": "连接详情",
       "credentials": "凭据",
       "none": "无",
@@ -1907,9 +1909,7 @@
       "running": "运行中",
       "queued": "排队中",
       "recovery": "需要处理",
-      "updated": "有新回复",
-      "viewed": "最近查看",
-      "recent": "最近聊过"
+      "updated": "有新回复"
     },
     "activity": {
       "waiting": "待确认",
@@ -1924,6 +1924,7 @@
     "pin": "置顶",
     "unpin": "取消置顶",
     "rename": "重命名",
+    "doubleClickRename": "双击标题可改名",
     "renamePlaceholder": "话题名称",
     "renameProjectTitle": "项目改名",
     "renameProjectDescription": "仅修改 WebUI 侧栏中的项目名称",
@@ -1995,7 +1996,6 @@
         "cancelled": "已取消",
         "interrupted": "已中断"
       },
-      "interruptedHelp": "后端重启时此任务尚未结束，任务没有自动恢复或重新执行。",
       "workTitle": "子任务",
       "progress": "已完成 {{completed}} / {{total}} 项",
       "running": "{{count}} 项进行中",
@@ -2096,7 +2096,7 @@
       "newChat": "从顶部新建话题",
       "toggleTheme": "从顶部切换主题",
       "settings": "打开设置",
-      "sessionInfo": "会话详情"
+      "sessionInfo": "本会话的自动任务"
     },
     "sessionInfo": {
       "automations": "自动任务",
@@ -2560,6 +2560,8 @@
     "expandUserMessage": "展开",
     "collapseUserMessage": "收起",
     "turnLatencyTitle": "回复耗时",
+    "fileEditDiffUnavailable": "无法显示合并差异",
+    "fileEditNoNetChanges": "无净变化",
     "fileEditViewDiff": "查看修改",
     "fileEditViewLargeDiff": "展开修改",
     "fileEditUnchangedLinesHidden": "已隐藏 {{count}} 行未修改内容",
@@ -2771,13 +2773,21 @@
       "absolutePathRequired": "请输入这台机器上的绝对文件夹路径。"
     },
     "picker": {
+      "desktop": "桌面",
+      "home": "个人文件夹",
+      "homeDirectory": "主目录",
+      "thisPc": "我的电脑",
+      "drives": "设备和驱动器",
+      "localDisk": "本地磁盘",
+      "drive": "驱动器",
+      "noDrives": "未找到驱动器",
+      "suggestions": "文件夹建议",
       "favorites": "收藏",
       "recent": "最近项目",
       "pin": "收藏 {{name}}",
       "unpin": "取消收藏 {{name}}",
       "description": "选择当前主机已有文件夹，确认后生效",
-      "shortcuts": "快捷位置",
-      "favoriteHint": "点击文件夹旁的星标收藏。",
+      "shortcuts": "位置",
       "loading": "正在加载文件夹",
       "truncated": "已显示 500 个文件夹，继续输入路径以缩小范围。",
       "hidden": "显示隐藏",

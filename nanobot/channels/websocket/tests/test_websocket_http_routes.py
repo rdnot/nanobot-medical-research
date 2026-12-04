@@ -569,9 +569,8 @@ async def test_webui_skills_route_requires_token_and_hides_paths(
 
         assert resp.status_code == 200
         body = resp.json()
-        names = [skill["name"] for skill in body["skills"]]
-        assert names[0] == "workspace-skill"
-        assert "cron" in names
+        assert body["skills"][0]["name"] == "workspace-skill"
+        assert any(skill["source"] == "builtin" for skill in body["skills"])
         assert all("path" not in skill for skill in body["skills"])
         workspace = body["skills"][0]
         assert workspace == {
@@ -3873,7 +3872,11 @@ def test_workspace_payload_allows_access_selection_for_local_and_remote_clients(
     response = channel.gateway.http._handle_workspaces(connection, request)
 
     assert response.status_code == 200
-    controls = json.loads(response.body.decode())["controls"]
+    payload = json.loads(response.body.decode())
+    assert "locations" not in payload
+    picker = _FakeReq(request.headers, path="/api/workspaces?locations=1")
+    assert json.loads(channel.gateway.http._handle_workspaces(connection, picker).body)["locations"]["home"] == str(Path.home())
+    controls = payload["controls"]
     assert controls["can_change_project"] is True
     assert controls["can_browse_directories"] is True
     assert controls["can_resolve_project"] is True

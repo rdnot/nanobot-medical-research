@@ -89,7 +89,7 @@ describe("SessionSearchDialog", () => {
     }
   });
 
-  it("uses a solid compact command palette surface", () => {
+  it("uses a compact liquid-glass command palette surface", () => {
     render(
       <SessionSearchDialog
         open
@@ -102,9 +102,8 @@ describe("SessionSearchDialog", () => {
     );
 
     const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveClass("bg-background");
+    expect(dialog).toHaveClass("liquid-glass-modal");
     expect(dialog.className).not.toContain("bg-popover/");
-    expect(dialog.className).not.toContain("backdrop-blur");
     // The body portal must share the app's keyboard-fitted frame. Its list
     // height is bounded by that frame, not by the layout viewport's 100vh.
     expect(dialog.parentElement).toHaveStyle({
@@ -144,7 +143,8 @@ describe("SessionSearchDialog", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("finds cached body substrings with a bounded preview and no data requests", () => {
+  it("finds cached body substrings with a bounded preview and no data requests", async () => {
+    const user = userEvent.setup();
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
     const cache = new ThreadMessageCache(() => false);
@@ -167,6 +167,13 @@ describe("SessionSearchDialog", () => {
     }
     fireEvent.change(input, { target: { value: "uncached server content" } });
     expect(screen.getByText("No matching topics.")).toBeInTheDocument();
+    await user.tab();
+    expect(within(screen.getByTestId("session-search-scroll")).getByRole("button", { name: "Clear search" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(input).toHaveValue("");
+    expect(input).toHaveFocus();
+    expect(screen.getByText("Chat 2")).toBeVisible();
+    expect(onSelect).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: "权限" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onSelect).toHaveBeenCalledWith("websocket:chat-1");
