@@ -28,8 +28,7 @@ import {
 
 import {
   CapabilityMentionToken,
-  cliAppInitials,
-  mcpPresetInitials,
+  capabilityInitials,
   splitCapabilityMentionSegments,
 } from "@/components/CliAppMentionText";
 import {
@@ -43,6 +42,7 @@ import {
   type CapabilityMentionSegment,
 } from "@/lib/composer-mention-text";
 import { INLINE_REFERENCE_HIGHLIGHT_COLOR, InlineTokenHighlight } from "@/components/InlineTokenHighlight";
+import { useLiquidGlass } from "@/lib/liquid-glass";
 import { SlashCommandText } from "@/components/SlashCommandText";
 import { useTranslation } from "react-i18next";
 import { commandLabel } from "../../../../packages/client-events/command-result";
@@ -153,6 +153,8 @@ interface ThreadComposerProps {
     options?: SendOptions,
   ) => boolean | void | Promise<boolean | void>;
   disabled?: boolean;
+  autoFocus?: boolean;
+  onNavigationFocus?: () => void;
   placeholder?: string;
   inputAriaLabel?: string;
   expandable?: boolean;
@@ -193,6 +195,7 @@ interface ThreadComposerProps {
   workspaceScope?: WorkspaceScopePayload | null;
   workspaceControlsHidden?: boolean;
   workspacePickerLayoutAnchor?: HTMLElement | null;
+  hostOnline?: boolean;
   workspaceDefaultScope?: WorkspaceScopePayload | null;
   workspaceControls?: WorkspacesPayload["controls"] | null;
   workspaceScopeDisabled?: boolean;
@@ -436,6 +439,8 @@ function autosizeTextarea(input: HTMLTextAreaElement) {
 export function ThreadComposer({
   onSend,
   disabled,
+  autoFocus = true,
+  onNavigationFocus,
   placeholder,
   inputAriaLabel,
   expandable = true,
@@ -475,6 +480,7 @@ export function ThreadComposer({
   workspaceScope = null,
   workspaceControlsHidden = false,
   workspacePickerLayoutAnchor,
+  hostOnline,
   workspaceDefaultScope = null,
   workspaceControls = null,
   workspaceScopeDisabled = false,
@@ -498,6 +504,15 @@ export function ThreadComposer({
 }: ThreadComposerProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
+  const composerSurfaceRef = useRef<HTMLDivElement | null>(null);
+  const assignComposerSurfaceRef = useCallback((node: HTMLDivElement | null) => {
+    composerSurfaceRef.current = node;
+    if (typeof surfaceRef === "function") surfaceRef(node);
+    else if (surfaceRef && "current" in surfaceRef) {
+      (surfaceRef as { current: HTMLDivElement | null }).current = node;
+    }
+  }, [surfaceRef]);
+  useLiquidGlass(composerSurfaceRef, { rim: "diagonal", refract: false });
   const [initialDraft] = useState(() => draftKey ? draftStore?.get(draftKey, persistDraft) : undefined);
   const [draft, setDraft] = useState<AnchoredDraft>(() => ({ value: initialDraft?.text ?? "", anchors: initialDraft?.anchors ?? [] }));
   const { value, anchors } = draft;
@@ -639,6 +654,8 @@ export function ThreadComposer({
   // keyboard still get the newline-on-Enter behavior.
   const hasCoarsePointer = useMediaQuery("(pointer: coarse)");
   const mobileWorkspaceControls = useMediaQuery("(max-width: 639px)");
+  const isHero = variant === "hero";
+  const mobileInlineThread = mobileWorkspaceControls && !isHero;
   const { readingTextSize, customReadingTextSize } = useLocalPreferences();
   const placeholderMeasureRef = useRef<HTMLSpanElement>(null);
   const mentionOverlayRef = useRef<HTMLDivElement>(null);
@@ -682,7 +699,6 @@ export function ThreadComposer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const chipRefs = useRef(new Map<string, HTMLButtonElement>());
   const previousPendingQueueKeyRef = useRef(pendingQueueKey);
-  const isHero = variant === "hero";
   const projectPickerAvailable =
     !workspaceProjectLocked
     && !!workspaceDefaultScope
@@ -760,14 +776,19 @@ export function ThreadComposer({
   } = useClipboardAndDrop(addFiles);
 
   useEffect(() => {
-    if (compactWhenIdle || interactionDisabled || hasTouchPrimaryPointer || (workspaceError && showProjectPicker)) {
+    if ((!autoFocus && !onNavigationFocus) || compactWhenIdle || interactionDisabled || hasTouchPrimaryPointer || (workspaceError && showProjectPicker)) {
       return;
     }
     const el = textareaRef.current;
     if (!el) return;
-    const id = requestAnimationFrame(() => el.focus());
+    const id = requestAnimationFrame(() => {
+      if (onNavigationFocus || el.ownerDocument.activeElement === el.ownerDocument.body) {
+        el.focus({ preventScroll: true });
+        onNavigationFocus?.();
+      }
+    });
     return () => cancelAnimationFrame(id);
-  }, [compactWhenIdle, hasTouchPrimaryPointer, interactionDisabled, showProjectPicker, workspaceError]);
+  }, [autoFocus, compactWhenIdle, hasTouchPrimaryPointer, interactionDisabled, onNavigationFocus, showProjectPicker, workspaceError]);
 
   useEffect(() => () => {
     if (blurFrame.current !== null) cancelAnimationFrame(blurFrame.current);
@@ -1128,7 +1149,7 @@ export function ThreadComposer({
         displayName: app.display_name,
         brandColor: app.brand_color ?? null,
         logoUrl: app.logo_url ?? null,
-        initials: cliAppInitials(app),
+        initials: capabilityInitials(app),
       }));
     const mcpCandidates: MentionCandidate[] = mcpPresets
       .filter((preset) => preset.installed && preset.configured)
@@ -1149,7 +1170,7 @@ export function ThreadComposer({
         displayName: preset.display_name,
         brandColor: preset.brand_color ?? null,
         logoUrl: preset.logo_url ?? null,
-        initials: mcpPresetInitials(preset),
+        initials: capabilityInitials(preset),
       }));
     const groups = [
       { candidates: sessionCandidates, reserved: 4 },
@@ -1291,7 +1312,7 @@ export function ThreadComposer({
     if (mentionInput.isComposing) return;
     if (!mentionInput.value) setDraftExpanded(false);
     measureDraft();
-  }, [compactControls, measureDraft, mentionInput.isComposing, mentionInput.value]);
+  }, [compactControls, draftExpanded, measureDraft, mentionInput.isComposing, mentionInput.value]);
 
   useEffect(() => {
     // The parent projects typography tokens in its layout effect; measure after it.
@@ -1643,75 +1664,26 @@ export function ThreadComposer({
   const onKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     mentionInput.onKeyDown(e);
     if (e.defaultPrevented || e.nativeEvent.isComposing || mentionInput.isComposing) return;
-    if (showCliAppMenu) {
-      if (e.key === "ArrowDown") {
+    if (showAnyPalette) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        setSelectedCliAppIndex((idx) => (idx + 1) % filteredMentionCandidates.length);
-        return;
-      }
-      if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setSelectedCliAppIndex(
-          (idx) => (idx - 1 + filteredMentionCandidates.length) % filteredMentionCandidates.length,
-        );
+        const count = showCliAppMenu ? filteredMentionCandidates.length : activeCommandCount;
+        const setIndex = showCliAppMenu ? setSelectedCliAppIndex : setSelectedCommandIndex;
+        const delta = e.key === "ArrowDown" ? 1 : -1;
+        setIndex((idx) => (idx + delta + count) % count);
         return;
       }
       if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
         e.preventDefault();
-        chooseMentionCandidate(filteredMentionCandidates[selectedCliAppIndex]);
+        if (showCliAppMenu) chooseMentionCandidate(filteredMentionCandidates[selectedCliAppIndex]);
+        else if (showSkillMenu) chooseSkill(filteredSkills[selectedCommandIndex]);
+        else chooseSlashCommand(filteredSlashCommands[selectedCommandIndex]);
         return;
       }
       if (e.key === "Escape") {
         e.preventDefault();
-        setCliAppMenuDismissed(true);
-        return;
-      }
-    }
-    if (showSkillMenu) {
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        setSelectedCommandIndex((idx) => (idx + 1) % filteredSkills.length);
-        return;
-      }
-      if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setSelectedCommandIndex(
-          (idx) => (idx - 1 + filteredSkills.length) % filteredSkills.length,
-        );
-        return;
-      }
-      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
-        e.preventDefault();
-        chooseSkill(filteredSkills[selectedCommandIndex]);
-        return;
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setSlashMenuDismissed(true);
-        return;
-      }
-    }
-    if (showSlashMenu) {
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        setSelectedCommandIndex((idx) => (idx + 1) % filteredSlashCommands.length);
-        return;
-      }
-      if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setSelectedCommandIndex(
-          (idx) => (idx - 1 + filteredSlashCommands.length) % filteredSlashCommands.length,
-        );
-        return;
-      }
-      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
-        e.preventDefault();
-        chooseSlashCommand(filteredSlashCommands[selectedCommandIndex]);
-        return;
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setSlashMenuDismissed(true);
+        if (showCliAppMenu) setCliAppMenuDismissed(true);
+        else setSlashMenuDismissed(true);
         return;
       }
     }
@@ -1723,12 +1695,11 @@ export function ThreadComposer({
       && !e.altKey
       && !e.ctrlKey
       && !e.metaKey
-      && !e.nativeEvent.isComposing
       && hasCoarsePointer
     ) {
       return;
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (canQueueGuidance) {
         if (!e.repeat) queueGuidancePrompt();
@@ -1857,6 +1828,7 @@ export function ThreadComposer({
   const workspaceControl = showProjectPicker ? (
     <WorkspaceProjectPicker
       layoutAnchor={workspacePickerLayoutAnchor}
+      hostOnline={hostOnline}
       disabled={interactionDisabled || workspaceScopeDisabled}
       scope={workspaceScope}
       defaultScope={workspaceDefaultScope}
@@ -1894,6 +1866,8 @@ export function ThreadComposer({
       needsSetup={modelNeedsSetup}
       setupAttempt={missingModelForDraft ? modelSetupAttempt : 0}
       isHero={isHero && !compactControls}
+      compactMeta={mobileInlineThread}
+      iconOnly={mobileInlineThread && Boolean(footerGoal)}
       onClick={modelNeedsSetup ? onModelBadgeClick : undefined}
     />
   ) : null;
@@ -1902,15 +1876,20 @@ export function ThreadComposer({
     ? renderContextUsage?.({ showLabel: usageInMeta, compactLabel: mobileWorkspaceControls }) : null;
   const inputTextClasses = cn(
     // The native input and its reference overlay must wrap and space text alike.
-    "inset-scrollbar w-full resize-none bg-transparent text-composer [scrollbar-gutter:stable] [text-autospace:no-autospace]",
-    compactControls
-      ? "min-h-[52px] px-4 pb-2 pt-3"
-      : isHero
-        ? cn(
-            "min-h-[78px] px-4 sm:px-5",
-            relaxedHeroInput ? "pb-2 pt-[27px]" : "pb-1.5 pt-4",
-          )
-        : "min-h-[50px] px-3.5 pb-1.5 pt-3 sm:px-4",
+    "inset-scrollbar w-full resize-none bg-transparent text-composer [text-autospace:no-autospace]",
+    mobileInlineThread
+      ? "min-h-[36px] py-[7px] pl-[2.5rem] pr-[2.5rem] leading-[22px]"
+      : cn(
+          "[scrollbar-gutter:stable]",
+          compactControls
+            ? "min-h-[52px] px-4 pb-2 pt-3"
+            : isHero
+              ? cn(
+                  "min-h-[78px] px-4 sm:px-5",
+                  relaxedHeroInput ? "pb-2 pt-[27px]" : "pb-1.5 pt-4",
+                )
+              : "min-h-[50px] px-3.5 pb-1.5 pt-3 sm:px-4",
+        ),
   );
   const paletteBeside = showAnyPalette && slashPaletteLayout.placement === "beside";
   const draftResizeLabel = t(draftExpanded ? "thread.composer.collapseDraft" : "thread.composer.expandDraft");
@@ -1928,6 +1907,7 @@ export function ThreadComposer({
     <form
       ref={formRef}
       data-compact-controls={compactControls ? "true" : undefined}
+      data-mobile-inline-thread={mobileInlineThread ? "true" : undefined}
       data-palette-beside={paletteBeside || undefined}
       onFocusCapture={() => {
         if (!compactWhenIdle) return;
@@ -2008,15 +1988,17 @@ export function ThreadComposer({
         />
       ) : null}
       <div
-        ref={surfaceRef}
+        ref={assignComposerSurfaceRef}
         data-compact={compactIdle || undefined}
         style={paletteBeside ? { maxHeight: slashPaletteLayout.maxHeight, overflowY: "auto" } : undefined}
         className={cn(
-          "thread-composer-surface group/composer relative mx-auto flex w-full flex-col overflow-visible bg-card",
+          "thread-composer-surface liquid-glass-surface group/composer relative mx-auto flex w-full flex-col overflow-visible",
           paletteBeside && "col-start-1 row-start-1",
           isHero
             ? "max-w-[var(--composer-content-width,58rem)] rounded-prominent"
-            : "max-w-[var(--composer-content-width,49.5rem)] rounded-panel",
+            : mobileInlineThread
+              ? "max-w-[var(--composer-content-width,49.5rem)] rounded-[22px]"
+              : "max-w-[var(--composer-content-width,49.5rem)] rounded-panel",
           compactWhenIdle && "thread-composer-collapsible transition-colors motion-reduce:transition-none",
           interactionDisabled && "opacity-60",
           sessionDragPreview && "ring-1 ring-primary/25",
@@ -2094,6 +2076,7 @@ export function ThreadComposer({
           data-expandable={expandable || undefined}
           data-expanded={draftExpanded || undefined}
           data-overflowing={draftOverflows || undefined}
+          data-recording={voiceRecorder.isRecording ? "true" : undefined}
         >
           {placeholder === undefined ? (
             <span className="pointer-events-none invisible absolute h-0 w-0 overflow-hidden">
@@ -2237,7 +2220,7 @@ export function ThreadComposer({
                 </Tooltip>
               </TooltipProvider>
             ) : null}
-            {modelControl}
+            {!mobileInlineThread ? modelControl : null}
             {!usageInMeta ? usageControl : null}
             <TooltipProvider>
               <Tooltip>
@@ -2302,19 +2285,21 @@ export function ThreadComposer({
           </div>
         </div>
       </div>
-      {workspaceControl || footerGoal || mobileWorkspaceControls && accessControl || usageInMeta && usageControl ? (
+      {workspaceControl || footerGoal || (mobileWorkspaceControls && (accessControl || (mobileInlineThread && modelControl))) || (usageInMeta && usageControl) ? (
         <div className={cn(
-          "thread-composer-meta mx-auto mt-1 flex w-full min-w-0 items-center gap-x-2 pr-2 sm:pr-3",
-          mobileWorkspaceControls ? "flex-nowrap gap-x-1 pr-0" : "flex-wrap gap-y-1",
+          "thread-composer-meta mx-auto flex w-full min-w-0 items-center gap-x-2 pr-2 sm:pr-3",
+          mobileWorkspaceControls ? "mt-0.5 flex-nowrap gap-x-1 pr-0" : "mt-1 flex-wrap gap-y-1",
           isHero ? "max-w-[58rem]" : "max-w-[49.5rem]",
           paletteBeside && "col-start-1 row-start-2",
         )}>
           <div className={cn("thread-composer-workspace-group flex min-w-0 items-center gap-1", mobileWorkspaceControls ? "flex-1" : "flex-auto max-[359px]:flex-wrap")}>
             {workspaceControl}
+            {!workspaceControl && !footerGoal && mobileInlineThread ? modelControl : null}
             {footerGoal}
           </div>
-          {usageInMeta && usageControl || mobileWorkspaceControls && accessControl ? (
-            <div className={cn("ml-auto flex shrink-0 items-center gap-1", mobileWorkspaceControls && "h-11 max-w-[calc(100%-3rem)]")}>
+          {(usageInMeta && usageControl) || (mobileWorkspaceControls && (accessControl || ((workspaceControl || footerGoal) && mobileInlineThread && modelControl))) ? (
+            <div className={cn("ml-auto flex shrink-0 items-center gap-1", mobileWorkspaceControls && "h-7 max-w-[calc(100%-3rem)]")}>
+              {(workspaceControl || footerGoal) && mobileInlineThread ? modelControl : null}
               {usageInMeta ? usageControl : null}
               {mobileWorkspaceControls ? accessControl : null}
             </div>

@@ -323,6 +323,7 @@ A Base URL is the service address nanobot sends model requests to. Change it onl
 | `custom` | Any OpenAI-compatible endpoint | — |
 | `openrouter` | LLM gateway for hosted model families + Voice transcription (STT models) | [openrouter.ai](https://openrouter.ai) |
 | `edenai` | LLM gateway for Eden AI's OpenAI-compatible model catalog | [app.edenai.run](https://app.edenai.run/) |
+| `aimlapi_gateway` | LLM gateway for AI/ML API's OpenAI-compatible chat models | [aimlapi.com](https://aimlapi.com) |
 | `opencode` | LLM gateway (OpenCode Zen coding-agent models) | [opencode.ai/docs/zen](https://opencode.ai/docs/zen/) |
 | `opencode_zen` | LLM gateway (legacy alias for OpenCode Zen) | [opencode.ai/docs/zen](https://opencode.ai/docs/zen/) |
 | `opencode_go` | LLM gateway (OpenCode Go low-cost coding models) | [opencode.ai/docs/go](https://opencode.ai/docs/go/) |
@@ -2328,6 +2329,7 @@ For API keys, tokens, and other secrets, see [Environment Variables for Secrets]
 | `tools.exec.sandbox` | `""` | Sandbox backend for shell commands. `"bwrap"` (Linux) or `"seatbelt"` (macOS) restricts filesystem access to the workspace (read-write), media (read-only), required system paths and configured extra binds. The workspace's parent is denied except for allowed roots; keep secrets outside the workspace and binds. Automatically enables workspace restriction for file tools. `"bwrap"` requires bubblewrap (`apt install bubblewrap`; pre-installed in Docker). `"seatbelt"` uses macOS `sandbox-exec(1)`; it sets `HOME` and `TMPDIR` to the workspace rather than sharing host temporary directories. Use `mktemp "$TMPDIR/job.XXXXXX"` for macOS shell scratch files. Neither backend restricts network access. Windows logs a warning and runs commands without OS sandboxing. |
 | `tools.exec.sandboxLauncher` | `""` | Optional absolute path to a sandbox launcher from a trusted publisher on the gateway. Empty keeps the existing system lookup. An override must resolve to an executable regular file owned by root, with root-owned parent directories and no group/other write permission or write access for the gateway's non-root account. It must be outside the workspace and extra writable binds. nanobot resolves symlinks and rechecks the path before each command; it does not install, elevate privileges, or trust the agent's `PATH`. |
 | `tools.exec.enable` | `true` | When `false`, the shell `exec` tool is not registered at all. Use this to completely disable shell command execution. |
+| `tools.exec.denyPatterns` / `tools.exec.allowPatterns` | `[]` / `[]` | Regexes match lowercased command text before execution. Deny patterns supplement built-in rules and match anywhere. If allow patterns are set, every top-level command segment must fully match one; this overrides deny patterns. |
 | `tools.exec.maxRuntime` | `3600` | Default hard runtime in seconds for shell commands, measured from process start even while output is arriving. Set `0` only in trusted configuration to allow unlimited runtime. |
 | `tools.exec.maxRuntimeLimit` | `86400` | Positive upper bound in seconds for explicit model-requested hard runtimes. Independent of `maxRuntime`; it does not limit or change the trusted default. |
 | `tools.exec.idleTimeout` | `300` | Seconds without stdout or stderr before the idle action applies. Set `0` to disable inactivity checks. |
@@ -2340,6 +2342,8 @@ For API keys, tokens, and other secrets, see [Environment Variables for Secrets]
 | `tools.webuiAllowRemotePackageInstall` | `false` | When `false`, the WebUI can install missing optional packages only from a browser opened on the same machine as nanobot. Set to `true` only when a trusted remote admin is allowed to install Python packages into this nanobot environment. |
 | `tools.ssrfWhitelist` | `[]` | CIDR ranges exempted from the shared SSRF guard used by web fetches and HTTP/SSE MCP connections. Prefer exact host CIDRs such as `192.168.1.50/32`; broad ranges increase SSRF exposure. |
 | `channels.*.allowFrom` | omitted | For channels using the common sender allowlist, omit to require pairing, set `["*"]` to allow everyone, or list specific user IDs. Slack and Mattermost instead use `dm.policy` / `dm.allowFrom` for DMs and default to open DMs; review their group policy separately. See [Pairing](#pairing). |
+
+Workspace path checks run before a shell command starts. They do not control paths a program resolves later (for example, a Git worktree’s repository directory) or a symlink that changes after the check. Use the exec sandbox when shell processes need filesystem isolation. Neither the workspace setting nor the exec sandbox confines separately launched stdio MCP servers, including those supplied by plugins. Run only trusted servers or isolate them at the OS or container level.
 
 Each new user request includes the current project and file-access restriction in model-only context. This uses the same policy resolver as the tools, including restrictions from a configured exec sandbox. It does not grant access or change OS permissions. The context is stored with that request, not rewritten in earlier messages. New requests refresh it after a project switch or context compaction. It is hidden from the chat view. This adds a small amount of input text per user request. Tool continuations and transient retries reuse the stored context; they do not add another copy. Access-mode changes do not rewrite the system prompt, tool definitions, or previous messages. Changing the project or compacting history can change the prompt prefix. Cache hits still depend on the provider.
 
@@ -2547,9 +2551,11 @@ The deprecated `agents.defaults.failOnToolError` field is silently ignored when 
 
 ## Auto Compact
 
-Configure **Auto-compact idle sessions** and **Idle timeout** in **Settings → System → Sessions**, then restart the gateway to apply changes. The scan interval is configured directly in `config.json`; use `/compact` for an immediate compaction.
+Configure **Auto-compact idle sessions** and **Idle timeout** in **Settings → System → Sessions**. The next idle scan uses the saved timeout; no gateway restart is needed. The scan interval is configured directly in `config.json`; use `/compact` for an immediate compaction.
 
 When a session is idle for longer than the configured timeout, nanobot summarizes its conversation context to reduce input token usage on later requests. Summarization is lossy and may omit details. When you return, the model receives that summary and new messages instead of replaying the messages covered by the summary. The original conversation remains in your saved chat history, but even its most recent messages are no longer included verbatim in the model's context after idle compaction.
+
+If summarization fails, nanobot keeps your messages and the previous summary. If the next request fits in the context budget, nanobot answers using that history. Otherwise it tries to summarize again before answering. You can also retry with `/compact`.
 
 If your provider retains its prompt cache longer, you can increase the idle timeout to delay compaction. Set the timeout to `0` to disable idle compaction if preserving the full context matters more than reducing subsequent input usage.
 
@@ -2607,11 +2613,19 @@ Common examples: `UTC`, `America/New_York`, `America/Los_Angeles`, `Europe/Londo
 
 > Need another timezone? Browse the full [IANA Time Zone Database](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones).
 
-## Disabled Skills
+## Skills
 
-Open **Skills** in the sidebar, find the installed skill, and turn its switch off or on. This controls whether the agent can load it without deleting its files.
+To share a skill with your team, put it in `<project>/.agents/skills/<name>/SKILL.md`. To use it across your projects, put it in `~/.agents/skills/<name>/SKILL.md` on the machine running the gateway. nanobot looks in the selected project, not its parent directories. Only use skills from projects you trust.
 
-nanobot ships with built-in skills, and your workspace can also define custom skills under `skills/`. If you want to hide specific skills from the agent, set `agents.defaults.disabledSkills` to a list of skill directory names:
+For example, use `/skill` in the project chat to see `.agents/skills/release-check/SKILL.md`, then type `$release-check` to use it. The chat’s autocomplete menu does not switch to the project catalog.
+
+Use the [Agent Skills format](https://agentskills.io/specification): the name matches the directory, and the description tells the agent when to use the skill. References, assets, and scripts can sit alongside `SKILL.md`; discovery does not execute scripts. Keep the user-level `.agents/skills/` root in place: redirecting it with a symlink does not grant access to another directory. The shared convention is `.agents/skills/`, not `.agent/skills/`. Shared skills appear in the chat’s `/skill` list, not in the installed skills catalog. Installing or deleting a workspace skill leaves any shared skill with the same name untouched.
+
+If names collide, the first match wins: selected project `.agents/skills/`, nanobot workspace `skills/`, user `~/.agents/skills/`, enabled plugins, then built-in skills.
+
+### Disabled Skills
+
+For skills listed in the sidebar, use the switch in **Skills**. To disable a skill from any source without deleting its files, add its directory name to `agents.defaults.disabledSkills`:
 
 <details>
 <summary>Manual configuration</summary>
@@ -2632,7 +2646,7 @@ Disabled skills are excluded from the main agent's skill summary, from always-on
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `agents.defaults.disabledSkills` | `[]` | List of skill directory names to exclude from loading. Applies to both built-in skills and workspace skills. |
+| `agents.defaults.disabledSkills` | `[]` | Skill directory names to exclude from all sources. |
 
 ### Agent Plugins v1
 

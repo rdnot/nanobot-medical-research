@@ -365,7 +365,8 @@
     "loading": {
       "connecting": "Conectando con nanobot",
       "boot": "Cargando nanobot",
-      "failed": "No se pudo cargar esta vista. Vuelve atrás o recarga la página para intentarlo de nuevo."
+      "failed": "No se pudo cargar esta página.",
+      "reloadPage": "Recargar página"
     },
     "error": {
       "title": "No se pudo conectar con nanobot",
@@ -1361,7 +1362,7 @@
       "finishingConnection": "Finalizando la conexión",
       "activatingTools": "Activando herramientas",
       "connected": "Conectado.",
-      "connectionFailed": "Error de conexión.",
+      "connectionFailed": "Error de conexión",
       "connectionCancelled": "Conexión cancelada.",
       "reloadFailed": "Has iniciado sesión, pero nanobot no pudo conectar las herramientas. Prueba a reiniciar nanobot.",
       "oauthFailed": "No se pudo conectar. Intenta iniciar sesión de nuevo.",
@@ -1387,6 +1388,7 @@
       "selectedCount": "{{count}} activadas",
       "noMatchingTools": "No hay herramientas coincidentes",
       "applyChanges": "Guardar cambios",
+      "requestTimeout": "Se agotó el tiempo de espera de la solicitud",
       "connectionDetails": "Detalles de conexión",
       "credentials": "Credenciales",
       "none": "Ninguna",
@@ -1907,9 +1909,7 @@
       "running": "En curso",
       "queued": "En cola",
       "recovery": "Requiere atención",
-      "updated": "Nueva respuesta",
-      "viewed": "Vista recientemente",
-      "recent": "Actividad reciente"
+      "updated": "Nueva respuesta"
     },
     "activity": {
       "waiting": "En espera",
@@ -1924,6 +1924,7 @@
     "pin": "Fijar",
     "unpin": "Desfijar",
     "rename": "Renombrar",
+    "doubleClickRename": "Haz doble clic para cambiar el nombre",
     "renamePlaceholder": "Nombre del tema",
     "renameProjectTitle": "Renombrar proyecto",
     "renameProjectDescription": "Cambia solo el nombre del proyecto en la barra lateral WebUI.",
@@ -1995,7 +1996,6 @@
         "cancelled": "Cancelada",
         "interrupted": "Interrumpida"
       },
-      "interruptedHelp": "El servidor se reinició antes de terminar esta tarea. No se ha vuelto a ejecutar automáticamente.",
       "workTitle": "Subtareas",
       "progress": "{{completed}} de {{total}} completadas",
       "running": "En curso: {{count}}",
@@ -2096,7 +2096,7 @@
       "newChat": "Iniciar un tema nuevo",
       "toggleTheme": "Cambiar tema desde el encabezado",
       "settings": "Abrir configuración",
-      "sessionInfo": "Detalles de la sesión"
+      "sessionInfo": "Automatizaciones de este chat"
     },
     "sessionInfo": {
       "automations": "Automatizaciones",
@@ -2354,6 +2354,8 @@
     "expandUserMessage": "Mostrar más",
     "collapseUserMessage": "Mostrar menos",
     "turnLatencyTitle": "Tiempo de respuesta (extremo a extremo)",
+    "fileEditDiffUnavailable": "Diferencia combinada no disponible",
+    "fileEditNoNetChanges": "Sin cambios netos",
     "fileEditViewDiff": "Ver cambios",
     "fileEditViewLargeDiff": "Expandir cambios",
     "fileEditUnchangedLinesHidden": "{{count}} líneas sin cambios ocultas",
@@ -2771,13 +2773,21 @@
       "absolutePathRequired": "Introduce una ruta absoluta de carpeta en esta máquina."
     },
     "picker": {
+      "desktop": "Escritorio",
+      "home": "Carpeta personal",
+      "homeDirectory": "Carpeta personal",
+      "thisPc": "Este equipo",
+      "drives": "Dispositivos y unidades",
+      "localDisk": "Disco local",
+      "drive": "Unidad",
+      "noDrives": "No se encontraron unidades.",
+      "suggestions": "Carpetas sugeridas",
       "favorites": "Favoritos",
       "recent": "Proyectos recientes",
       "pin": "Fijar {{name}}",
       "unpin": "Desfijar {{name}}",
       "description": "Elige una carpeta de este equipo y confirma para aplicar.",
-      "shortcuts": "Ubicaciones guardadas",
-      "favoriteHint": "Pulsa la estrella de una carpeta para añadirla aquí.",
+      "shortcuts": "Ubicaciones",
       "loading": "Cargando carpetas",
       "truncated": "Se muestran 500 carpetas. Sigue escribiendo la ruta para reducir la lista.",
       "hidden": "Mostrar ocultos",

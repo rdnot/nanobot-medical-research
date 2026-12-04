@@ -92,7 +92,6 @@ def test_subagent_respects_file_tool_toggle(tmp_path):
 
     file_tools = {
         "apply_patch",
-        "edit_file",
         "find_files",
         "grep",
         "list_dir",
@@ -158,7 +157,7 @@ async def test_subagent_direct_tools_keep_parent_restrictions_and_project_scope(
     )
     initial, final = provider.chat_stream_with_retry.await_args_list
     names = {t["function"]["name"] for t in initial.kwargs["tools"]}
-    assert {"list_dir", "edit_file"} <= names
+    assert {"list_dir", "apply_patch"} <= names
     assert {"tool_search", "call_tool", "read_file", "web_fetch", "read_session", "subagent"}.isdisjoint(names)
     assert initial.kwargs["tools"] == final.kwargs["tools"]
     replies = {m["tool_call_id"]: m["content"] for m in final.kwargs["messages"] if m["role"] == "tool"}
@@ -186,11 +185,11 @@ def test_subagent_prompt_keeps_agent_paths_for_selected_project(tmp_path):
     agent_workspace = tmp_path / "agent"
     project = tmp_path / "project"
     global_skill = agent_workspace / "skills" / "global-custom" / "SKILL.md"
-    project_skill = project / "skills" / "project-custom" / "SKILL.md"
+    project_skill = project / ".agents" / "skills" / "project-custom" / "SKILL.md"
     global_skill.parent.mkdir(parents=True)
     project_skill.parent.mkdir(parents=True)
     global_skill.write_text("---\ndescription: global skill\n---\nGlobal", encoding="utf-8")
-    project_skill.write_text("---\ndescription: project skill\n---\nProject", encoding="utf-8")
+    project_skill.write_text("---\nname: project-custom\ndescription: project skill\n---\nProject", encoding="utf-8")
     manager = SubagentManager(
         workspace=agent_workspace,
         bus=MessageBus(),
@@ -202,13 +201,13 @@ def test_subagent_prompt_keeps_agent_paths_for_selected_project(tmp_path):
 
     assert "one root and relative SKILL.md paths" in prompt
     assert "Join them when using `read_file`" in prompt
-    assert str(project.resolve()) not in prompt
+    assert f"### Project skills (`{project_skill.parent.parent.resolve()}`)" in prompt
     assert f"Nanobot's agent workspace: {agent_workspace.resolve()}" in prompt
     assert f"History log: {agent_workspace.resolve() / 'memory' / 'history.jsonl'}" in prompt
     assert f"Memory wiki: {agent_workspace.resolve()}/memory/wiki/" in prompt
     assert "Update durable memory only if the main agent assigns that work" in prompt
     assert "global-custom" in prompt
-    assert "project-custom" not in prompt
+    assert "project-custom/SKILL.md" in prompt
 
 
 def test_subagent_prompt_uses_relative_paths_in_agent_workspace(tmp_path):

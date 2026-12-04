@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from nanobot.cron.service import CronService
     from nanobot.session.manager import SessionManager
     from nanobot.triggers.local_store import LocalTriggerStore
+    from nanobot.webui.settings_apply import SettingsApplyState
 
 
 EnqueueIfIdle = Callable[[InboundMessage, Callable[[], Awaitable[bool]]], Awaitable[bool]]
@@ -80,6 +81,7 @@ def build_gateway_services(
     config_path: Path | None = None,
     runtime_model_name: Callable[[], str | None] | None,
     refresh_runtime_config: Callable[[], None] | None = None,
+    apply_state: SettingsApplyState | None = None,
     runtime_surface: str,
     runtime_capabilities_overrides: dict[str, Any] | None,
     disabled_skills: set[str] | None = None,
@@ -91,6 +93,7 @@ def build_gateway_services(
     channel_runtime_status: Callable[[], dict[str, Any]] | None = None,
     mcp_runtime_snapshot: Callable[[], MCPRuntimeSnapshot] | None = None,
     mcp_reload: Callable[[], Awaitable[dict[str, Any]]] | None = None,
+    mcp_apply_proxy: Callable[[str, str], None] | None = None,
     image_generation_reload: Callable[[], Awaitable[dict[str, Any]]] | None = None,
     skill_state_action: Callable[[set[str]], None] | None = None,
     recovery_action: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
@@ -107,6 +110,7 @@ def build_gateway_services(
             else None
         ),
         refresh_runtime_config=refresh_runtime_config,
+        apply_state=apply_state,
     )
 
     def resolve_link_preview_proxy() -> str | None:
@@ -172,6 +176,7 @@ def build_gateway_services(
         channel_runtime_status=channel_runtime_status,
         mcp_runtime_snapshot=mcp_runtime_snapshot,
         mcp_reload=mcp_reload,
+        mcp_apply_proxy=mcp_apply_proxy,
         image_generation_reload=image_generation_reload,
         skill_state_action=skill_state_action,
         recovery_action=recovery_action,

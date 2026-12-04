@@ -365,7 +365,8 @@
     "loading": {
       "connecting": "מתחבר ל־nanobot",
       "boot": "טוען את nanobot",
-      "failed": "לא ניתן לטעון את התצוגה. אפשר לחזור או לרענן את הדף ולנסות שוב."
+      "failed": "לא ניתן לטעון את הדף הזה.",
+      "reloadPage": "רענון הדף"
     },
     "error": {
       "title": "לא ניתן להתחבר ל־nanobot",
@@ -1148,7 +1149,7 @@
       "finishingConnection": "משלים את החיבור",
       "activatingTools": "מפעיל כלים",
       "connected": "מחובר.",
-      "connectionFailed": "החיבור נכשל.",
+      "connectionFailed": "החיבור נכשל",
       "connectionCancelled": "החיבור בוטל.",
       "reloadFailed": "הכניסה הצליחה, אך nanobot לא הצליח לחבר את הכלים. אפשר לנסות להפעיל מחדש את nanobot.",
       "oauthFailed": "החיבור נכשל. אפשר לנסות להיכנס שוב.",
@@ -1174,6 +1175,7 @@
       "selectedCount": "פעילים: {{count}}",
       "noMatchingTools": "אין כלים שתואמים לחיפוש זה.",
       "applyChanges": "שמירת השינויים",
+      "requestTimeout": "תם הזמן שהוקצב לבקשה",
       "connectionDetails": "פרטי חיבור",
       "credentials": "פרטי גישה",
       "none": "ללא",
@@ -1909,9 +1911,7 @@
       "running": "בפעולה",
       "queued": "בתור",
       "recovery": "נדרש טיפול",
-      "updated": "תשובה חדשה",
-      "viewed": "נצפתה לאחרונה",
-      "recent": "פעילות לאחרונה"
+      "updated": "תשובה חדשה"
     },
     "activity": {
       "waiting": "בהמתנה",
@@ -1927,6 +1927,7 @@
     "pin": "נעיצה",
     "unpin": "ביטול נעיצה",
     "rename": "שינוי שם",
+    "doubleClickRename": "לחיצה כפולה לשינוי השם",
     "renamePlaceholder": "שם הנושא",
     "renameProjectTitle": "שינוי שם הפרויקט",
     "renameProjectDescription": "שינוי שם הפרויקט בסרגל הצד בלבד.",
@@ -1998,7 +1999,6 @@
         "cancelled": "בוטלה",
         "interrupted": "נקטעה"
       },
-      "interruptedHelp": "המחשב המארח הופעל מחדש לפני שהמשימה הסתיימה. המשימה לא הופעלה מחדש אוטומטית.",
       "workTitle": "משימות משנה",
       "progress": "הושלמו {{completed}} מתוך {{total}}",
       "running": "פעילות: {{count}}",
@@ -2099,7 +2099,7 @@
       "newChat": "פתיחת נושא חדש",
       "toggleTheme": "החלפת ערכת נושא מסרגל הכותרת",
       "settings": "פתיחת ההגדרות",
-      "sessionInfo": "פרטי השיחה"
+      "sessionInfo": "אוטומציות לשיחה הזו"
     },
     "sessionInfo": {
       "automations": "אוטומציות",
@@ -2567,6 +2567,8 @@
     "expandUserMessage": "הרחבת הודעה",
     "collapseUserMessage": "כיווץ הודעה",
     "turnLatencyTitle": "זמן תגובה (מקצה לקצה)",
+    "fileEditDiffUnavailable": "השוואה משולבת לא זמינה",
+    "fileEditNoNetChanges": "אין שינוי כולל",
     "fileEditViewDiff": "הצגת השינויים",
     "fileEditViewLargeDiff": "הרחבת תצוגת השינויים",
     "fileEditUnchangedLinesHidden": "הוסתרו {{count}} שורות שלא השתנו",
@@ -2779,13 +2781,21 @@
       "absolutePathRequired": "הזינו נתיב מוחלט לתיקייה במחשב הזה."
     },
     "picker": {
+      "desktop": "שולחן העבודה",
+      "home": "תיקיית הבית",
+      "homeDirectory": "תיקיית הבית",
+      "thisPc": "מחשב זה",
+      "drives": "התקנים וכוננים",
+      "localDisk": "דיסק מקומי",
+      "drive": "כונן",
+      "noDrives": "לא נמצאו כוננים.",
+      "suggestions": "תיקיות מוצעות",
       "favorites": "מועדפים",
       "recent": "פרויקטים אחרונים",
       "pin": "נעיצת {{name}}",
       "unpin": "ביטול נעיצה של {{name}}",
       "description": "בחרו תיקייה במחשב המארח ואשרו את הבחירה.",
-      "shortcuts": "מיקומים שמורים",
-      "favoriteHint": "לחצו על הכוכב ליד תיקייה כדי להוסיף אותה לכאן.",
+      "shortcuts": "מיקומים",
       "loading": "טוען תיקיות",
       "truncated": "מוצגות 500 תיקיות. המשיכו להקליד את הנתיב כדי לצמצם את התוצאות.",
       "hidden": "הצגת פריטים מוסתרים",

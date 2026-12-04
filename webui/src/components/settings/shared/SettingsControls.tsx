@@ -198,7 +198,7 @@ export function SettingsSectionTitle({ children }: { children: ReactNode }) {
 
 export function SettingsGroup({ children }: { children: ReactNode }) {
   return (
-    <div className="overflow-hidden rounded-panel bg-settings-surface">
+    <div className="settings-group overflow-hidden rounded-panel">
       {children}
     </div>
   );
@@ -252,8 +252,6 @@ export function RestartSettingsFooter({
   pendingRestart,
   disabled = false,
   message,
-  dirtyMessage,
-  pendingMessage,
   onSave,
   onRestart,
   onReset,
@@ -267,8 +265,6 @@ export function RestartSettingsFooter({
   pendingRestart: boolean;
   disabled?: boolean;
   message?: string;
-  dirtyMessage?: string;
-  pendingMessage?: string;
   onSave: () => void;
   onRestart?: () => void;
   onReset?: () => void;
@@ -286,11 +282,11 @@ export function RestartSettingsFooter({
   const statusMessage =
     (saving ? t("settings.actions.saving") : undefined) ?? message ??
     (pendingRestart && !dirty
-      ? pendingMessage ?? tx("settings.status.savedRestartApply", "Saved. Restart to apply changes.")
+      ? tx("settings.status.savedRestartApply", "Saved. Restart to apply changes.")
       : dirty
         ? autoSave
           ? error ? undefined : t("settings.actions.saving")
-          : dirtyMessage ?? t("settings.status.unsaved")
+          : t("settings.status.unsaved")
         : undefined);
   const statusTone = error || disabled ? "danger" : dirty || pendingRestart ? "accent" : undefined;
 

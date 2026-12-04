@@ -35,7 +35,7 @@ import {
 } from "@/components/settings/shared/SettingsControls";
 import { Button } from "@/components/ui/button";
 import { HoverHint } from "@/components/ui/hover-hint";
-import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip";
+import { TruncatedLabelsHint } from "@/components/ui/truncated-text-tooltip";
 import {
   Dialog,
   DialogContent,
@@ -293,6 +293,7 @@ export function ModelsSettings({
   const focusImageInput = useRef(false);
   const suggestedPresetNameRef = useRef<string | null>(null);
   const presetContextInitializedRef = useRef(false);
+  const presetMaxTokensEditedRef = useRef(false);
   const [editorRowKey, setEditorRowKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -302,6 +303,7 @@ export function ModelsSettings({
     if (!creating) {
       suggestedPresetNameRef.current = null;
       presetContextInitializedRef.current = false;
+      presetMaxTokensEditedRef.current = false;
     }
   }, [creating]);
   const namedPresets = settings.model_presets.filter((preset) => !preset.is_default);
@@ -575,6 +577,7 @@ export function ModelsSettings({
           onChange={(model, info) => {
             edits.complete();
             const contextWindow = info?.context_window;
+            const maxOutputTokens = info?.max_output_tokens;
             const initializeContext = creating && !presetContextInitializedRef.current
               && typeof contextWindow === "number" && Number.isSafeInteger(contextWindow) && contextWindow > 0;
             if (creating) presetContextInitializedRef.current = true;
@@ -589,6 +592,9 @@ export function ModelsSettings({
               ...prev,
               model,
               contextWindowTokens: initializeContext ? contextWindow : prev.contextWindowTokens,
+              maxTokens: creating && !presetMaxTokensEditedRef.current
+                && typeof maxOutputTokens === "number" && Number.isSafeInteger(maxOutputTokens) && maxOutputTokens > 0
+                ? Math.min(prev.maxTokens, maxOutputTokens) : prev.maxTokens,
               api: model === prev.model ? prev.api : null,
               codexFastMode: prev.codexFastMode === "ultrafast" && model !== prev.model && !supportsUltrafast(model)
                 ? null : prev.codexFastMode,
@@ -689,6 +695,7 @@ export function ModelsSettings({
               temperature={form.temperature}
               onChange={(value) => {
                 if (creating && value.contextWindowTokens !== undefined) presetContextInitializedRef.current = true;
+                if (creating && value.maxTokens !== undefined) presetMaxTokensEditedRef.current = true;
                 setForm((prev) => ({ ...prev, ...value }));
               }}
             />
@@ -882,6 +889,7 @@ export function ModelsSettings({
                         )}
                       >
                         <div className="contents">
+                          <TruncatedLabelsHint>
                           <button
                             type="button"
                             aria-pressed={selectedPreset?.name === name}
@@ -903,8 +911,8 @@ export function ModelsSettings({
                             )}
                             <span className="min-w-0 flex-1">
                               <span className="flex min-w-0 items-center gap-x-2">
-                                <TruncatedTextTooltip text={name} className={cn("font-medium text-foreground",
-                                  primary ? "text-[length:var(--preset-title-size)] leading-snug tracking-tight" : "text-[14px]")} />
+                                <span className={cn("min-w-0 truncate font-medium text-foreground",
+                                  primary ? "text-[length:var(--preset-title-size)] leading-snug tracking-tight" : "text-[14px]")}>{name}</span>
                                 {primary ? (
                                   <span className="shrink-0 whitespace-nowrap"><StatusPill tone="success">{t("settings.models.primary")}</StatusPill></span>
                                 ) : !ordered ? (
@@ -915,14 +923,13 @@ export function ModelsSettings({
                               </span>
                               {preset ? (
                                 <span className={cn("mt-1 flex min-w-0 items-baseline gap-2 text-muted-foreground", primary ? "text-[13px] leading-5" : "text-[12px]")}>
-                                  <TruncatedTextTooltip text={preset.model} />
-                                  <TruncatedTextTooltip
-                                    text={`${formatModelContextWindow(preset.context_window_tokens)}  ${preset.reasoning_effort || t("settings.values.default")}`}
-                                    className="max-w-[75%] shrink-0 whitespace-pre" />
+                                  <span className="min-w-0 truncate">{preset.model}</span>
+                                  <span className="max-w-[75%] shrink-0 truncate whitespace-pre">{formatModelContextWindow(preset.context_window_tokens)}{"  "}{preset.reasoning_effort || t("settings.values.default")}</span>
                                 </span>
                               ) : null}
                             </span>
                           </button>
+                          </TruncatedLabelsHint>
                           <Button type="button" variant="link" size="sm"
                             className="h-auto px-0 text-[13px] font-normal text-muted-foreground hover:text-foreground hover:no-underline"
                             disabled={!preset}

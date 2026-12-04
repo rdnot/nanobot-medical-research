@@ -365,7 +365,8 @@
     "loading": {
       "connecting": "Connecting to nanobot",
       "boot": "Loading nanobot",
-      "failed": "Couldn't load this view. Go back, or reload the page to try again."
+      "failed": "This page couldn’t be loaded.",
+      "reloadPage": "Reload page"
     },
     "error": {
       "title": "Couldn't reach nanobot",
@@ -933,7 +934,7 @@
       "backgroundPartialError": "Image change saved; could not save appearance. Try again.",
       "system": "System",
       "reading": "Reading",
-      "readingHelp": "Adjust messages, code and the composer—not navigation.",
+      "readingHelp": "Resize text in messages, code and the composer. Navigation stays the same.",
       "custom": "Custom",
       "customSize": "Custom text size",
       "customRange": "Enter a whole number from {{min}} to {{max}} px.\nCode scales with the text; the composer stays at least 16px.",
@@ -1148,7 +1149,7 @@
       "finishingConnection": "Completing connection",
       "activatingTools": "Activating tools",
       "connected": "Connected.",
-      "connectionFailed": "Connection failed.",
+      "connectionFailed": "Connection failed",
       "connectionCancelled": "Connection cancelled.",
       "reloadFailed": "Signed in, but nanobot could not connect the tools. Try restarting nanobot.",
       "oauthFailed": "Unable to connect. Try signing in again.",
@@ -1174,6 +1175,7 @@
       "selectedCount": "{{count}} enabled",
       "noMatchingTools": "No tools match this search.",
       "applyChanges": "Save changes",
+      "requestTimeout": "Request timed out",
       "connectionDetails": "Connection details",
       "credentials": "Credentials",
       "none": "None",
@@ -1907,9 +1909,7 @@
       "running": "Running",
       "queued": "Queued",
       "recovery": "Needs attention",
-      "updated": "New reply",
-      "viewed": "Recently viewed",
-      "recent": "Recently active"
+      "updated": "New reply"
     },
     "activity": {
       "waiting": "Waiting",
@@ -1924,6 +1924,7 @@
     "pin": "Pin",
     "unpin": "Unpin",
     "rename": "Rename",
+    "doubleClickRename": "Double-click to rename",
     "renamePlaceholder": "Topic name",
     "renameProjectTitle": "Rename project",
     "renameProjectDescription": "Change only this project's name in the WebUI sidebar.",
@@ -1995,7 +1996,6 @@
         "cancelled": "Cancelled",
         "interrupted": "Interrupted"
       },
-      "interruptedHelp": "The host restarted before this task finished. It has not been restarted automatically.",
       "workTitle": "Subtasks",
       "progress": "{{completed}} of {{total}} completed",
       "running": "Running: {{count}}",
@@ -2096,7 +2096,7 @@
       "newChat": "Start a new topic",
       "toggleTheme": "Toggle theme from header",
       "settings": "Open settings",
-      "sessionInfo": "Session details"
+      "sessionInfo": "Automations for this chat"
     },
     "sessionInfo": {
       "automations": "Automations",
@@ -2560,6 +2560,8 @@
     "expandUserMessage": "Show more",
     "collapseUserMessage": "Show less",
     "turnLatencyTitle": "Response time (end-to-end)",
+    "fileEditDiffUnavailable": "Combined diff unavailable",
+    "fileEditNoNetChanges": "No net changes",
     "fileEditViewDiff": "View changes",
     "fileEditViewLargeDiff": "Expand changes",
     "fileEditUnchangedLinesHidden": "{{count}} unchanged lines hidden",
@@ -2771,13 +2773,21 @@
       "absolutePathRequired": "Enter an absolute folder path on this machine."
     },
     "picker": {
+      "desktop": "Desktop",
+      "home": "Home folder",
+      "homeDirectory": "Home",
+      "thisPc": "This PC",
+      "drives": "Devices and drives",
+      "localDisk": "Local Disk",
+      "drive": "Drive",
+      "noDrives": "No drives found.",
+      "suggestions": "Suggested folders",
       "favorites": "Favorites",
       "recent": "Recent projects",
       "pin": "Pin {{name}}",
       "unpin": "Unpin {{name}}",
       "description": "Choose a folder on this host, then confirm to apply.",
-      "shortcuts": "Saved locations",
-      "favoriteHint": "Use a folder’s star to add it here.",
+      "shortcuts": "Locations",
       "loading": "Loading folders",
       "truncated": "Showing 500 folders. Continue typing the path to narrow the list.",
       "hidden": "Show hidden",

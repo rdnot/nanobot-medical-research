@@ -365,7 +365,8 @@
     "loading": {
       "connecting": "nanobot에 연결 중",
       "boot": "nanobot 불러오는 중",
-      "failed": "이 화면을 불러오지 못했습니다. 뒤로 가거나 페이지를 새로고침하여 다시 시도하세요."
+      "failed": "이 페이지를 불러오지 못했습니다.",
+      "reloadPage": "페이지 새로고침"
     },
     "error": {
       "title": "nanobot에 연결할 수 없습니다",
@@ -1361,7 +1362,7 @@
       "finishingConnection": "연결을 마무리하는 중",
       "activatingTools": "도구를 활성화하는 중",
       "connected": "연결됨.",
-      "connectionFailed": "연결에 실패했습니다.",
+      "connectionFailed": "연결에 실패했습니다",
       "connectionCancelled": "연결을 취소했습니다.",
       "reloadFailed": "로그인했지만 nanobot에서 도구를 연결하지 못했습니다. nanobot을 다시 시작해 보세요.",
       "oauthFailed": "연결할 수 없습니다. 다시 로그인해 보세요.",
@@ -1387,6 +1388,7 @@
       "selectedCount": "{{count}}개 활성화",
       "noMatchingTools": "일치하는 도구가 없습니다",
       "applyChanges": "변경 사항 저장",
+      "requestTimeout": "요청 시간이 초과되었습니다",
       "connectionDetails": "연결 정보",
       "credentials": "인증 정보",
       "none": "없음",
@@ -1907,9 +1909,7 @@
       "running": "실행 중",
       "queued": "대기 중",
       "recovery": "확인 필요",
-      "updated": "새 답변",
-      "viewed": "최근 열람",
-      "recent": "최근 대화"
+      "updated": "새 답변"
     },
     "activity": {
       "waiting": "확인 대기 중",
@@ -1924,6 +1924,7 @@
     "pin": "고정",
     "unpin": "고정 해제",
     "rename": "이름 변경",
+    "doubleClickRename": "두 번 클릭하여 이름 변경",
     "renamePlaceholder": "주제 이름",
     "renameProjectTitle": "프로젝트 이름 변경",
     "renameProjectDescription": "WebUI 사이드바의 프로젝트 이름만 변경하세요.",
@@ -1995,7 +1996,6 @@
         "cancelled": "취소됨",
         "interrupted": "중단됨"
       },
-      "interruptedHelp": "작업이 완료되기 전에 서버가 다시 시작되었습니다. 작업은 자동으로 다시 실행되지 않았습니다.",
       "workTitle": "하위 작업",
       "progress": "{{total}}개 중 {{completed}}개 완료",
       "running": "진행 중: {{count}}",
@@ -2096,7 +2096,7 @@
       "newChat": "새 주제 시작",
       "toggleTheme": "헤더에서 테마 전환",
       "settings": "설정 열기",
-      "sessionInfo": "세션 세부 정보"
+      "sessionInfo": "이 대화의 자동화"
     },
     "sessionInfo": {
       "automations": "자동화",
@@ -2354,6 +2354,8 @@
     "expandUserMessage": "더 보기",
     "collapseUserMessage": "접기",
     "turnLatencyTitle": "응답 시간(엔드투엔드)",
+    "fileEditDiffUnavailable": "전체 변경 사항을 표시할 수 없음",
+    "fileEditNoNetChanges": "최종 변경 사항 없음",
     "fileEditViewDiff": "변경 보기",
     "fileEditViewLargeDiff": "변경 펼치기",
     "fileEditUnchangedLinesHidden": "변경되지 않은 {{count}}줄 숨김",
@@ -2771,13 +2773,21 @@
       "absolutePathRequired": "이 머신의 절대 폴더 경로를 입력하세요."
     },
     "picker": {
+      "desktop": "바탕 화면",
+      "home": "홈 폴더",
+      "homeDirectory": "홈",
+      "thisPc": "내 PC",
+      "drives": "장치 및 드라이브",
+      "localDisk": "로컬 디스크",
+      "drive": "드라이브",
+      "noDrives": "드라이브를 찾을 수 없습니다.",
+      "suggestions": "폴더 제안",
       "favorites": "즐겨찾기",
       "recent": "최근 프로젝트",
       "pin": "{{name}} 고정",
       "unpin": "{{name}} 고정 해제",
       "description": "이 호스트의 폴더를 선택하고 확인해 적용하세요.",
-      "shortcuts": "저장된 위치",
-      "favoriteHint": "폴더 옆의 별을 눌러 즐겨찾기에 추가하세요.",
+      "shortcuts": "위치",
       "loading": "폴더 불러오는 중",
       "truncated": "폴더 500개를 표시합니다. 경로를 계속 입력하여 목록을 좁히세요.",
       "hidden": "숨김 폴더 표시",

@@ -86,7 +86,11 @@ def test_build_tools_summary_uses_real_tool_argument_names():
         {"name": "web_fetch", "arguments": {"url": "https://example.com/a"}},
         {"name": "read_file", "arguments": {"path": "/home/u/.nanobot/workspace/notes/a.md"}},
         {"name": "write_file", "arguments": {"path": "/w/report.md", "content": "# Title\nbody"}},
-        {"name": "edit_file", "arguments": {"path": "/w/report.md", "old_text": "foo bar", "new_text": "baz"}},
+        {"name": "apply_patch", "arguments": {"edits": [
+            {"path": "/w/report.md", "action": "replace", "old_text": "foo bar", "new_text": "baz"},
+            {"path": "/w/log.md", "action": "add", "new_text": "new\nentry"},
+        ]}},
+        {"name": "apply_patch", "arguments": {"edits": "not-a-list"}},
         {"name": "message", "arguments": {"content": "hello\nworld"}},
         {"name": "exec", "arguments": {"command": "ls -la"}},
     ])
@@ -98,7 +102,9 @@ def test_build_tools_summary_uses_real_tool_argument_names():
     assert "- fetch(`https://example.com/a`)" in lines
     assert "- read_file(`~\\.nanobot\\...\\notes\\a.md`)" in lines
     assert "- write_file(`/w/report.md`: # Title body)" in lines
-    assert "- edit_file(`/w/report.md`: foo bar)" in lines
+    assert "- apply_patch(`/w/report.md` replace: foo bar)" in lines
+    assert "- apply_patch(`/w/log.md` add: new entry)" in lines
+    assert "- apply_patch(...)" in lines
     assert "- message(hello world)" in lines
     assert "- exec(ls -la)" in lines
 

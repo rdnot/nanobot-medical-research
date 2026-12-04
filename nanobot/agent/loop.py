@@ -61,6 +61,7 @@ from nanobot.command import CommandContext, CommandRouter
 from nanobot.command.builtin import register_core_commands
 from nanobot.command.results import as_text_message, message_text
 from nanobot.command.router import CommandExpansion, command_text
+from nanobot.config.live_settings import SettingsStore
 from nanobot.config.network import NetworkConfig
 from nanobot.config.schema import AgentDefaults, ModelPresetConfig
 from nanobot.events import NO_EVENTS, AgentEvent, EventSink
@@ -81,6 +82,7 @@ from nanobot.runtime_context import (
 )
 from nanobot.security.workspace_access import (
     WORKSPACE_SCOPE_METADATA_KEY,
+    WorkspaceScope,
     WorkspaceScopeResolver,
     bind_workspace_scope,
     reset_workspace_scope,
@@ -119,6 +121,7 @@ from nanobot.utils.llm_runtime import LLMRuntime
 from nanobot.utils.progress_events import output_events
 
 if TYPE_CHECKING:
+    from nanobot.agent.tools.web_config import WebToolsConfig
     from nanobot.config.schema import (
         Config,
         ToolsConfig,
@@ -337,9 +340,10 @@ class AgentLoop:
 
     def dream_runtime(self) -> LLMRuntime | None:
         """Resolve the optional preset used for Dream without changing defaults."""
-        if not self.dream_model_preset:
+        preset = self.settings_store.current.dream_model_preset
+        if not preset:
             return None
-        return self.runtime_resolver.resolve_preset(self.dream_model_preset)
+        return self.runtime_resolver.resolve_preset(preset)
 
     _RUNTIME_CHECKPOINT_KEY = "runtime_checkpoint"
     _PENDING_USER_TURN_KEY = "pending_user_turn"
@@ -371,19 +375,14 @@ class AgentLoop:
         else:
             self.turn_delivery_factory = TurnDeliveryFactory(bus)
         self.runtime_event_publisher = self.turn_delivery_factory.runtime_event_publisher
-        self.restart_mode = restart_mode
+        self.settings_store = SettingsStore.from_defaults(settings, restart_mode=restart_mode)
         self._runtime_model_publisher = runtime_model_publisher
         self.context = context_builder
         self.workspace = context_builder.workspace
         self.runtime_resolver = runtime_resolver
-        self.max_iterations = settings.max_tool_iterations
-        self.dream_model_preset = settings.dream.model_override
-        self.max_tool_result_chars = settings.max_tool_result_chars
-        self.provider_retry_mode = settings.provider_retry_mode
-        self.max_tokens = settings.max_tokens  # FORK: write/edit size limits
+        self.max_tokens = settings.max_tokens  # FORK: write_file size limit (static; not a live setting)
         self.tools_config = tools_config
         self.network_config = network_config
-        self.web_config = tools_config.web
         self.exec_config = tools_config.exec
         self.cron_service = cron_service
         self.local_trigger_store = local_trigger_store
@@ -420,10 +419,9 @@ class AgentLoop:
             bus=bus,
             tools_config=tools_config,
             network_config=self.network_config,
-            max_tool_result_chars=self.max_tool_result_chars,
+            settings_store=self.settings_store,
             restrict_to_workspace=self.restrict_to_workspace,
             disabled_skills=settings.disabled_skills,
-            max_iterations=self.max_iterations,
             max_concurrent_subagents=settings.max_concurrent_subagents,
             consolidator=self.consolidator,
             session_manager=self.sessions,
@@ -453,7 +451,7 @@ class AgentLoop:
         self.auto_compact = AutoCompact(
             sessions=self.sessions,
             consolidator=self.consolidator,
-            session_ttl_minutes=settings.session_ttl_minutes,
+            settings_store=self.settings_store,
             bind_events=self._idle_events,
             session_lock=self._get_session_lock,
         )
@@ -505,12 +503,9 @@ class AgentLoop:
             provider_snapshot_loader=provider_snapshot_loader,
         )
 
-    def _sync_subagent_runtime_limits(self) -> None:
-        self.subagents.max_iterations = self.max_iterations
-
-    def set_runtime_max_iterations(self, value: int) -> None:
-        self.max_iterations = value
-        self._sync_subagent_runtime_limits()
+    @property
+    def web_config(self) -> WebToolsConfig:
+        return self.tools_config.web
 
     def invalidate_runtime_config(self) -> None:
         """Invalidate runtime config for lazy refresh at the next admission."""
@@ -751,14 +746,19 @@ class AgentLoop:
                     lines.append(f"- write_file({_code(path)}: {first_line})")
                 else:
                     lines.append("- write_file(...)")
-            elif name in ("edit_file",):
-                if args_dict:
-                    path = _shorten_path(args_dict.get("path", ""))
-                    old_text = args_dict.get("old_text", "")
-                    first_line = _to_single_line(old_text, 60)
-                    lines.append(f"- edit_file({_code(path)}: {first_line})")
+            elif name in ("apply_patch",):
+                # FORK: upstream retired edit_file in favor of apply_patch (edits list)
+                raw_edits: Any = args_dict.get("edits")
+                edits = [cast(dict[str, Any], e) for e in cast(list[Any], raw_edits) if isinstance(e, dict)] if isinstance(raw_edits, list) else []
+                if edits:
+                    for edit in edits:
+                        path = _shorten_path(edit.get("path", ""))
+                        action = edit.get("action", "")
+                        snippet = edit.get("old_text") if action == "replace" else edit.get("new_text")
+                        first_line = _to_single_line(snippet or "", 60)
+                        lines.append(f"- apply_patch({_code(path)} {action}: {first_line})")
                 else:
-                    lines.append("- edit_file(...)")
+                    lines.append("- apply_patch(...)")
             elif name in ("message",):
                 if args_dict:
                     content = args_dict.get("content", "")
@@ -859,7 +859,7 @@ class AgentLoop:
             ),
         )
 
-    async def _request_context_for_turn(self, ctx: TurnContext) -> RequestContext:
+    async def _request_context_for_turn(self, ctx: TurnContext, scope: WorkspaceScope) -> RequestContext:
         assert ctx.session is not None
         origin: RequestOrigin = {
             "message_id": ctx.msg.metadata.get("message_id"),
@@ -876,12 +876,6 @@ class AgentLoop:
                     {REQUEST_ORIGIN_METADATA_KEY: origin},
                     expected_generation=ctx.session.generation,
                 )
-        scope = await self.runner.prepare_prompt(
-            self.workspace_scopes.for_turn,
-            channel=ctx.delivery.route.channel,
-            message_metadata=_prompt_scope_metadata(ctx.msg.metadata),
-            session_metadata=_prompt_scope_metadata(ctx.session.metadata),
-        )
         return RequestContext(
             channel=ctx.delivery.route.channel,
             chat_id=ctx.delivery.route.chat_id,
@@ -1234,10 +1228,10 @@ class AgentLoop:
         commit_session: bool = True,
         tool_calls_log: list[dict[str, Any]] | None = None,
     ) -> AgentRunResult:
+        settings = self.settings_store.current
         # FORK: when tool_calls_log is given, the turn's tool calls are appended to it.
-        self._sync_subagent_runtime_limits()
-        # FORK: Compute force-final threshold and pass it into the hook
-        force_final_threshold = max(1, self.max_iterations - 2)
+        # FORK: force-final threshold from the live max_tool_iterations snapshot
+        force_final_threshold = max(1, settings.max_tool_iterations - 2)
 
         ephemeral = ephemeral or (session is not None and not session.policy.persist)
         # Detached SDK turns can share a durable key without owning that session.
@@ -1255,7 +1249,7 @@ class AgentLoop:
         active_session_key = session.key if session else request_ctx.session_key
         consolidation_session_key = active_session_key or "agent:transient"
         request_metadata = request_ctx.metadata
-        effective_scope = await self.runner.prepare_prompt(
+        effective_scope = request_ctx.workspace_scope or await self.runner.prepare_prompt(
             self.workspace_scopes.for_turn,
             channel=request_ctx.channel,
             message_metadata=_prompt_scope_metadata(request_metadata),
@@ -1323,13 +1317,9 @@ class AgentLoop:
             )
             turn_scope_stack.callback(reset_request_context, bind_request_context(request_ctx))
             turn_scope_stack.callback(reset_workspace_scope, bind_workspace_scope(effective_scope))
+            turn_scope_stack.enter_context(self.context.prompt_scope(effective_scope.project_path))
             if not include_memory:
-                memory = self.context.memory
-                skills = self.context.skills
-                turn_scope_stack.enter_context(exclude_file_paths(
-                    memory.soul_file, memory.user_file, memory.memory_dir,
-                    skills.workspace_skills / "memory", skills.builtin_skills / "memory",
-                ))
+                turn_scope_stack.enter_context(exclude_file_paths(*self.context.private_memory_paths()))
                 if not has_cron:
                     turn_scope_stack.enter_context(exclude_file_paths(
                         self.workspace / "HEARTBEAT.md", writes_only=True,
@@ -1385,8 +1375,8 @@ class AgentLoop:
                 ),
                 tools=effective_tools,
                 runtime=runtime,
-                max_iterations=self.max_iterations,
-                max_tool_result_chars=self.max_tool_result_chars,
+                max_iterations=settings.max_tool_iterations,
+                max_tool_result_chars=settings.max_tool_result_chars,
                 transcript_input=transcript_input,
                 transcript_builder=transcript_builder,
                 hook=hook,
@@ -1395,7 +1385,7 @@ class AgentLoop:
                 # never create durable spill files, even before discard/cancellation.
                 workspace=None if ephemeral else effective_scope.project_path,
                 session_key=session.key if session else None,
-                provider_retry_mode=self.provider_retry_mode,
+                provider_retry_mode=settings.provider_retry_mode,
                 checkpoint_callback=(
                     partial(self._checkpoint_turn, session)
                     if session is not None and retain_session_state else None
@@ -1432,7 +1422,7 @@ class AgentLoop:
         if session is not None and retain_session_state:
             session.provider_state = result.provider_state
         if result.stop_reason == "max_iterations":
-            logger.warning("Max iterations ({}) reached", self.max_iterations)
+            logger.warning("Max iterations ({}) reached", settings.max_tool_iterations)
         if result.stop_reason == "max_iterations" or result.pending_stream_content is not None:
             # Push final content through stream so streaming channels (e.g. Feishu)
             # update the card instead of leaving it empty.
@@ -2006,8 +1996,15 @@ class AgentLoop:
             if await self._run_turn_stage(ctx, "command", self._dispatch_command):
                 self._log_turn_completion(ctx, outcome="command")
                 return ctx.outbound
-            await self._run_turn_stage(ctx, "build", self._build_turn)
-            await self._run_turn_stage(ctx, "run", self._run_turn)
+            scope = await self.runner.prepare_prompt(
+                self.workspace_scopes.for_turn,
+                channel=ctx.delivery.route.channel,
+                message_metadata=_prompt_scope_metadata(ctx.msg.metadata),
+                session_metadata=_prompt_scope_metadata(ctx.require_session().metadata),
+            )
+            with self.context.prompt_scope(scope.project_path):
+                await self._run_turn_stage(ctx, "build", partial(self._build_turn, scope=scope))
+                await self._run_turn_stage(ctx, "run", self._run_turn)
             await self._run_turn_stage(ctx, "save", self._persist_turn)
             await self._run_turn_stage(ctx, "respond", self._prepare_outbound)
             self._log_turn_completion(ctx)
@@ -2244,7 +2241,7 @@ class AgentLoop:
             return True
         return command_matched
 
-    async def _build_turn(self, ctx: TurnContext) -> None:
+    async def _build_turn(self, ctx: TurnContext, *, scope: WorkspaceScope) -> None:
         session = ctx.require_session()
         runtime = ctx.runtime
         if runtime is None:
@@ -2287,7 +2284,7 @@ class AgentLoop:
             ctx.input_persisted_early = True
         await ctx.delivery.runtime_admitted(runtime)
 
-        ctx.request_context = await self._request_context_for_turn(ctx)
+        ctx.request_context = await self._request_context_for_turn(ctx, scope)
         if ctx.kind is TurnKind.USER:
             ctx.runtime_context_blocks = await self._resolve_runtime_context_for_turn(ctx)
         staged_provider_state = False

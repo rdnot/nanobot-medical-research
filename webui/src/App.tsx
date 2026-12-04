@@ -13,14 +13,12 @@ import { Trans, useTranslation } from "react-i18next";
 import { ChannelPairing } from "@/components/pairing/ChannelPairing";
 import { StarPrompt } from "@/components/StarPrompt";
 import { WorkspaceTopBar } from "@/components/session/WorkspaceTopBar";
-import { MissionControlView } from "@/components/session/MissionControlView";
 import { RemoteInstances } from "@/components/remote/RemoteInstances";
 import { useRemoteConnections } from "@/components/remote/remote-context";
 import { LazyRemoteConnectionsPage } from "@/components/remote/LazyRemoteConnectionsPage";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { matchSidebarShortcut } from "@/lib/sidebar-shortcuts";
 import { invalidateToolsCatalog } from "@/lib/tools-catalog-cache";
-import type { SidebarDeleteItem } from "@/components/ChatList";
 import type { SettingsSectionKey } from "@/components/settings/SettingsView";
 import { StartupShell } from "@/components/StartupShell";
 import { ComposerDraftStore } from "@/lib/composer-draft";
@@ -64,7 +62,7 @@ import { AutomationDeleteToastDetails } from "@/components/AutomationDeleteToast
 import { useLocalGateway } from "@/hooks/useLocalGateway";
 import { useSessions } from "@/hooks/useSessions";
 import { useOptimisticArchive } from "@/hooks/useOptimisticArchive";
-import { useActiveDialogues, useDialogueViews, type DialogueCandidate } from "@/hooks/use-active-dialogues";
+import { useActiveDialogues, useDialogueFeed, type TemporaryDialogue } from "@/hooks/use-active-dialogues";
 import { useSessionAutomationCounts } from "@/hooks/useSessionAutomationCounts";
 import { useReconnectRuns } from "@/hooks/useReconnectRuns";
 import { useDeferredTitleRefresh } from "@/hooks/useDeferredTitleRefresh";
@@ -76,9 +74,8 @@ import type { SendAttachment, SendOptions } from "@/hooks/useNanobotStream";
 import { ThemeProvider, useTheme } from "@/hooks/useTheme";
 import { useReadingTypography } from "@/hooks/useReadingTypography";
 import { cn } from "@/lib/utils";
-import { displayTitle } from "@/lib/chat-groups";
 import { buildSessionIntelligence } from "@/lib/session-intelligence";
-import { deriveTitle } from "@/lib/format";
+import { deriveTitle, displayTitle } from "@/lib/format";
 import { BrowserNotifications, useBrowserNotificationLifecycle } from "@/components/BrowserNotifications";
 import { switchModelPreset } from "@/lib/switch-model-preset";
 import { ThreadMessageCache } from "@/lib/thread-message-cache";
@@ -89,6 +86,7 @@ import { useVersionCheck } from "@/providers/VersionCheckProvider";
 import { useUpdateFlow } from "@/providers/UpdateFlowProvider";
 import type {
   ChatSummary,
+  SessionDeleteItem,
   RuntimeSurface,
   SessionAutomationJob,
   SettingsPayload,
@@ -100,7 +98,7 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { HoverHint } from "@/components/ui/hover-hint";
 import { fetchSettings, fetchWorkbenchKeys, fetchWorkspaces } from "@/lib/api";
-import { isNativeRuntime } from "@/lib/runtime";
+import { isManagedDesktopWindow, isNativeRuntime } from "@/lib/runtime";
 import { projectNameFromPath, scopeWithAccessMode } from "@/lib/workspace";
 import {
   createTemporaryChatSession,
@@ -117,6 +115,10 @@ const loadSettingsView = () => import("@/components/settings/SettingsView").then
 const SettingsView = lazy(async () => {
   const module = await loadSettingsView();
   return { default: module.SettingsView };
+});
+const MissionControlView = lazy(async () => {
+  const module = await import("@/components/session/MissionControlView");
+  return { default: module.MissionControlView };
 });
 const SessionSearchDialog = lazy(async () => {
   const module = await import("@/components/SessionSearchDialog");
@@ -461,6 +463,7 @@ function Shell({
   const [overviewTab, setOverviewTab] = useState<"open" | "done">("open");
   const [overviewProjectId, setOverviewProjectId] = useState<string | null>(null);
   const [sessionSearchOpen, setSessionSearchOpen] = useState(false);
+  const [sessionSearchPresent, setSessionSearchPresent] = useState(false);
   const mobileWorkbench = useMediaQuery("(max-width: 767px)");
   const workbenchState = sidebarState.workbench;
   const updateWorkbenchState = useCallback((
@@ -588,13 +591,17 @@ function Shell({
     retainedTemporaryChatIdsRef.current = retained;
   }, [temporaryChatIds, threadMessageCache, filePreviewStore, draftStore]);
 
-  const { views: dialogueViews, recordView } = useDialogueViews();
+  const dialogueFeed = useDialogueFeed(client);
+  const { recordView } = dialogueFeed;
   const recordRouteView = useCallback((route: ShellRoute) => {
     if (route.view === "chat" && route.activeKey && !archivedPaneKeys.has(route.activeKey)) {
       recordView(route.activeKey, Boolean(route.temporary || temporarySessionsRef.current[route.activeKey]));
     }
   }, [archivedPaneKeys, recordView]);
-  const commitNavigation = useCallback((route: ShellRoute, options?: { replace?: boolean; viewed?: boolean }) => {
+  const [composerFocusTarget, setComposerFocusTarget] = useState<string | null>();
+  const consumeComposerFocus = useCallback(() => setComposerFocusTarget(undefined), []);
+  const commitNavigation = useCallback((route: ShellRoute, options?: { replace?: boolean; viewed?: boolean; focusComposer?: boolean }) => {
+    setComposerFocusTarget(options?.focusComposer ? route.activeKey : undefined);
     creationNavigation.current++;
     if (options?.viewed) recordRouteView(route);
     // The visible sidebar always belongs to its existing host. Navigation
@@ -626,7 +633,7 @@ function Shell({
     return "switch-view";
   }, [changesVisibleSession]);
   const navigate = useCallback(
-    (route: ShellRoute, options?: { replace?: boolean; animate?: boolean; viewed?: boolean }) => {
+    (route: ShellRoute, options?: { replace?: boolean; animate?: boolean; viewed?: boolean; focusComposer?: boolean }) => {
       creationNavigation.current++;
       setPendingLanding(false);
       const current = currentShellRouteRef.current;
@@ -763,6 +770,12 @@ function Shell({
   );
   const activeChatId = activePaneSession?.chatId ?? null;
   const chatVisible = renderChat && localActive && !managingConnections;
+  const [openingHistoryKey, setOpeningHistoryKey] = useState(() =>
+    chatVisible && !remoteConnections?.embeddedManagement && !initialRouteRef.current?.temporary
+      && !activeSession && activeKey?.startsWith("websocket:") ? activeKey : null);
+  // A cold deep link can turn out to be a secondary pane. Keep its React identity even after tab discovery.
+  const openingPaneKey = useRef(openingHistoryKey).current;
+  if (openingHistoryKey && (activeKey !== openingHistoryKey || !chatVisible)) setOpeningHistoryKey(null);
   const sessionsByKey = useMemo(() => new Map(topicSessions.map(session => [session.key, session])), [topicSessions]);
   const visibleSessionKeys = useMemo(() => new Set(!chatVisible || !activeSession ? []
     : !mobileWorkbench && activeTabState ? activeTabState.paneKeys.filter(key => sessionsByKey.has(key))
@@ -880,22 +893,20 @@ function Shell({
     );
   }, [activeKey, catalogLoaded, loading, navigate, sessions, temporarySessions, topicSessions]);
 
+  const recordThreadUpdate = useCallback((chatId: string) => {
+    if (temporarySessionsRef.current[`websocket:${chatId}`]) return;
+    const unread = !visibleChatIdsRef.current.has(chatId);
+    setUpdatedChatIds(current => {
+      if (current.has(chatId) === unread) return current;
+      const next = new Set(current);
+      if (unread) next.add(chatId); else next.delete(chatId);
+      return next;
+    });
+  }, []);
   useEffect(() => {
     return client.onSessionUpdate((chatId, scope, workspaceScope) => {
       if (scope === "history_invalidated") threadMessageCache.delete(chatId);
-      if (scope === "thread" || scope === "history_invalidated") {
-        setUpdatedChatIds((current) => {
-          const next = new Set(current);
-          if (visibleChatIdsRef.current.has(chatId)) {
-            next.delete(chatId);
-          } else {
-            next.add(chatId);
-          }
-          return next.size === current.size && next.has(chatId) === current.has(chatId)
-            ? current
-            : next;
-        });
-      }
+      if (scope === "thread" || scope === "history_invalidated") recordThreadUpdate(chatId);
       if (!workspaceScope) return;
       setScopeEdits(current => {
         if (!current[chatId]) return current;
@@ -912,7 +923,7 @@ function Shell({
       setWorkspaceError(null);
       void refreshWorkspaces();
     });
-  }, [client, refreshWorkspaces, threadMessageCache]);
+  }, [client, recordThreadUpdate, refreshWorkspaces, threadMessageCache]);
 
   useEffect(() => {
     return client.onError((error) => {
@@ -1112,7 +1123,7 @@ function Shell({
   const onNewChatInProject = useCallback((projectPath?: string, projectName?: string) => {
     const path = projectPath?.trim();
     const accessMode = workspaces?.default_scope.access_mode ?? "restricted";
-    navigate(defaultShellRoute());
+    navigate(defaultShellRoute(), { focusComposer: true });
     setTemporaryChatEnabled(false);
     setDraftWorkspaceScope(path ? normalizeWorkspaceScope({
       project_path: path, project_name: projectName, access_mode: accessMode,
@@ -1188,7 +1199,7 @@ function Shell({
         activeKey: key,
         settingsSection: "overview",
         ...(selectedTemporary ? { temporary: true } : {}),
-      }, { animate: !visibleInCurrentTab, viewed: true });
+      }, { animate: !visibleInCurrentTab, viewed: true, focusComposer: true });
     },
     [activeTabState, deletingKeys, mobileWorkbench, navigate, sessions, view],
   );
@@ -1345,7 +1356,7 @@ function Shell({
     const visit = ++creationNavigation.current;
     setCreatingPaneKey(activeKey);
     try {
-      const scope = activeWorkspaceScope;
+      const scope = sessionWorkspaceScope ?? workspaces?.default_scope ?? null;
       const chatId = await createChat(scope);
       const paneKey = `websocket:${chatId}`;
       const origin = paneOrigins.current;
@@ -1379,7 +1390,8 @@ function Shell({
     activeSession,
     activeTabKey,
     activeTabState,
-    activeWorkspaceScope,
+    sessionWorkspaceScope,
+    workspaces?.default_scope,
     createChat,
     creatingPane,
     navigate,
@@ -1503,6 +1515,7 @@ function Shell({
   useEffect(() => {
     return client.onRunStatus((chatId, state) => {
       if (state.active) {
+        if (runningChatIdsRef.current.has(chatId)) return;
         const nextRunning = new Set(runningChatIdsRef.current);
         nextRunning.add(chatId);
         runningChatIdsRef.current = nextRunning;
@@ -1521,22 +1534,9 @@ function Shell({
       nextRunning.delete(chatId);
       runningChatIdsRef.current = nextRunning;
       setRunningChatIds(nextRunning);
-      if (
-        Object.values(temporarySessionsRef.current).some(
-          (session) => session.chatId === chatId,
-        )
-      ) return;
-      setUpdatedChatIds((current) => {
-        const next = new Set(current);
-        if (visibleChatIdsRef.current.has(chatId)) {
-          next.delete(chatId);
-        } else {
-          next.add(chatId);
-        }
-        return next;
-      });
+      recordThreadUpdate(chatId);
     });
-  }, [client]);
+  }, [client, recordThreadUpdate]);
 
   useEffect(() => {
     let wasOpen = client.status === "open";
@@ -1617,7 +1617,7 @@ function Shell({
   deleteContext.current = { topicSessions, activeKey, activeTabState, view };
   // A blocked row is visible again, but its confirmation still owns the key.
   const pendingDeleteKeys = useRef(new Set<string>());
-  const onRequestDeleteMany = useCallback((requested: SidebarDeleteItem[]) => {
+  const onRequestDeleteMany = useCallback((requested: SessionDeleteItem[]) => {
     const pending = pendingDeleteKeys.current;
     const live = new Set(deleteContext.current.topicSessions.map(session => session.key));
     const unique = requested.filter(item => {
@@ -1627,7 +1627,7 @@ function Shell({
     });
     if (!unique.length) return;
 
-    function reveal(items: SidebarDeleteItem[]) {
+    function reveal(items: SessionDeleteItem[]) {
       setDeletingKeys(current => {
         const next = new Set(current);
         for (const item of items) next.delete(item.key);
@@ -1635,7 +1635,7 @@ function Shell({
       });
     }
 
-    function stage(items: SidebarDeleteItem[], confirmedAutomationIds?: string[]): ToastNotice {
+    function stage(items: SessionDeleteItem[], confirmedAutomationIds?: string[]): ToastNotice {
       const keys = new Set(items.map(item => item.key));
       setDeletingKeys(current => new Set([...current, ...keys]));
       const { topicSessions: listed, activeKey: active, activeTabState: tab, view } = deleteContext.current;
@@ -1659,7 +1659,7 @@ function Shell({
       };
     }
 
-    async function commit(item: SidebarDeleteItem, confirmedAutomationIds?: string[]) {
+    async function commit(item: SessionDeleteItem, confirmedAutomationIds?: string[]) {
       try {
         const result = confirmedAutomationIds
           ? await deleteChat(item.key, { confirmedAutomationIds }) : await deleteChat(item.key);
@@ -1680,7 +1680,7 @@ function Shell({
       reveal([item]);
     }
 
-    function confirm(item: SidebarDeleteItem, jobs: SessionAutomationJob[]): ToastNotice {
+    function confirm(item: SessionDeleteItem, jobs: SessionAutomationJob[]): ToastNotice {
       const cancel = () => { pending.delete(item.key); };
       return {
         message: t("toast.confirmDeleteAutomationsSingle"),
@@ -1716,7 +1716,7 @@ function Shell({
     if (paneChromeEnabled) {
       return workbenchPaneSessions.map((session) => ({
         key: session.key,
-        reactKey: session.key === activeTabState?.paneKeys[0]
+        reactKey: session.key !== openingPaneKey && session.key === activeTabState?.paneKeys[0]
           ? "tab-root"
           : `pane:${session.key}`,
         title: titleForSession(session),
@@ -1724,12 +1724,13 @@ function Shell({
     }
     return [{
       key: activeKey ?? "new-topic",
-      reactKey: "tab-root",
+      reactKey: activeKey && activeKey === openingPaneKey ? `pane:${activeKey}` : "tab-root",
       title: headerTitle,
     }];
   }, [
     activeKey,
     activeTabState?.paneKeys,
+    openingPaneKey,
     headerTitle,
     paneChromeEnabled,
     titleForSession,
@@ -1875,15 +1876,14 @@ function Shell({
     ],
   );
 
-  const dialogueCandidates = useMemo<DialogueCandidate[]>(() => [
-    ...sessionIntelligence.all,
-    ...temporarySessionList.map((session): DialogueCandidate => ({
-      session, archived: false,
-      title: deriveTemporaryChatTitle(session.preview, t("temporaryChat.title")),
-      attention: runningChatIds.has(session.chatId) ? "running" : "idle",
-    })),
-  ], [sessionIntelligence.all, temporarySessionList, t, runningChatIds]);
-  const activeDialogues = useActiveDialogues(client, dialogueCandidates, dialogueViews);
+  const temporaryDialogues = useMemo(() => temporarySessionList.map((session): TemporaryDialogue => ({
+    session, title: deriveTemporaryChatTitle(session.preview, t("temporaryChat.title")),
+    attention: runningChatIds.has(session.chatId) ? "running" : "idle",
+  })), [temporarySessionList, t, runningChatIds]);
+  const activeDialogues = useActiveDialogues(client, {
+    catalog: sessionIntelligence.byKey, temporary: temporaryDialogues, feed: dialogueFeed,
+    deleting: deletingKeys, archived: archivedPaneKeys, updatedChatIds, visible: visibleSessionKeys,
+  });
 
   function navigateForArchive(keys: string[]) {
     const route = readShellRoute();
@@ -1940,6 +1940,7 @@ function Shell({
           temporarySessions={sidebarStateLoading ? [] : temporarySessionList}
           activeSession={activeEnrichedSession}
           activeTemporaryTitle={temporaryChatActive ? headerTitle : null}
+          activeTemporaryKey={activeTemporarySession?.key}
           visibleSessionKeys={visibleSessionKeys}
           theme={theme}
           hostChromeInset={showHostChrome}
@@ -1963,10 +1964,11 @@ function Shell({
         />
 
         <div className="relative flex min-h-0 flex-1 w-full overflow-hidden">
-          {sessionSearchOpen ? (
+          {sessionSearchOpen || sessionSearchPresent ? (
             <Suspense fallback={null}>
               <SessionSearchDialog
-                open
+                open={sessionSearchOpen}
+                onPresenceChange={setSessionSearchPresent}
                 onOpenChange={setSessionSearchOpen}
                 sessions={topicSessions}
                 activeKey={chatVisible ? activeKey : null}
@@ -1995,32 +1997,34 @@ function Shell({
             <div className={cn("absolute inset-0 flex flex-col", managingConnections && "hidden")}
               aria-hidden={managingConnections || undefined} {...(managingConnections ? { inert: "" } : {})}>
               {view === "overview" && localActive && !managingConnections ? (
-                <MissionControlView
-                  refreshAutomationCounts={refreshAutomationCounts}
-                  intelligence={sessionIntelligence}
-                  temporarySessions={sidebarStateLoading ? [] : temporarySessionList}
-                  loading={sidebarStateLoading}
-                  activeKey={activeKey}
-                  initialTab={overviewTab}
-                  selectedProjectId={overviewProjectId}
-                  onSelectedProjectChange={setOverviewProjectId}
-                  onSelectSession={onSelectChat}
-                  onCloseTemporaryChat={onCloseTemporaryChat}
-                  onSelectWorkbenchGroup={onSelectSidebarTab}
-                  onNewChat={onNewChat}
-                  onNewChatInProject={onNewChatInProject}
-                  onTogglePin={onTogglePin}
-                  onArchiveMany={onArchiveMany}
-                  onRequestDeleteMany={(items) => { void onRequestDeleteMany(items); }}
-                  onRequestRename={onRequestRename}
-                  onRequestRenameProject={onRequestRenameProject}
-                  onRequestRenameTab={onRequestRenameTab}
-                  onCreateTab={mobileWorkbench ? undefined : onCreateWorkbenchTab}
-                  onCreateGroup={mobileWorkbench ? undefined : onCreateWorkbenchGroup}
-                  onAttachPanesToTab={mobileWorkbench ? undefined : onAttachPanesToTab}
-                  onDetachPaneFromTab={mobileWorkbench ? undefined : onDetachPaneFromTab}
-                  onDissolveTab={mobileWorkbench ? undefined : onDissolveWorkbenchTab}
-                />
+                <Suspense fallback={<StartupShell embedded surface="overview" />}>
+                  <MissionControlView
+                    refreshAutomationCounts={refreshAutomationCounts}
+                    intelligence={sessionIntelligence}
+                    temporarySessions={sidebarStateLoading ? [] : temporarySessionList}
+                    loading={sidebarStateLoading}
+                    activeKey={activeKey}
+                    initialTab={overviewTab}
+                    selectedProjectId={overviewProjectId}
+                    onSelectedProjectChange={setOverviewProjectId}
+                    onSelectSession={onSelectChat}
+                    onCloseTemporaryChat={onCloseTemporaryChat}
+                    onSelectWorkbenchGroup={onSelectSidebarTab}
+                    onNewChat={onNewChat}
+                    onNewChatInProject={onNewChatInProject}
+                    onTogglePin={onTogglePin}
+                    onArchiveMany={onArchiveMany}
+                    onRequestDeleteMany={(items) => { void onRequestDeleteMany(items); }}
+                    onRequestRename={onRequestRename}
+                    onRequestRenameProject={onRequestRenameProject}
+                    onRequestRenameTab={onRequestRenameTab}
+                    onCreateTab={mobileWorkbench ? undefined : onCreateWorkbenchTab}
+                    onCreateGroup={mobileWorkbench ? undefined : onCreateWorkbenchGroup}
+                    onAttachPanesToTab={mobileWorkbench ? undefined : onAttachPanesToTab}
+                    onDetachPaneFromTab={mobileWorkbench ? undefined : onDetachPaneFromTab}
+                    onDissolveTab={mobileWorkbench ? undefined : onDissolveWorkbenchTab}
+                  />
+                </Suspense>
               ) : null}
               {(renderChat || chatVisited) && <div
                 className={cn(
@@ -2031,7 +2035,7 @@ function Shell({
                 <ThreadVisibilityContext.Provider key={blankRestoreRevision} value={chatVisible}>
                   <Suspense fallback={<StartupShell embedded surface="chat" existingChat={Boolean(activeKey)} />}>
                     {chatVisible && renderedWorkbenchPanes.some(pane => pane.key === creatingPaneKey || pane.key === `websocket:${forkingChatId}`) && (
-                      <div role="status" className="pointer-events-none absolute inset-x-0 top-2 z-20 mx-auto flex w-fit items-center gap-2 rounded-full border bg-background px-3 py-1 text-sm shadow-sm">
+                      <div role="status" className="pointer-events-none absolute inset-x-0 top-[var(--sidebar-top-inset,0.5rem)] z-20 mx-auto flex w-fit items-center gap-2 rounded-full border bg-background px-3 py-1 text-sm shadow-sm">
                         <LoadingRing className="size-3.5" />
                         {t(creatingPane ? "workbench.addPane" : "message.forkFromHere")}
                       </div>
@@ -2075,6 +2079,8 @@ function Shell({
                           return (
                             <ThreadShell
                               session={activeSession}
+                              openingHistoryKey={openingHistoryKey}
+                              onNavigationFocus={chatVisible && composerFocusTarget === activeKey ? consumeComposerFocus : undefined}
                               sessions={topicSessions}
                               titleOverrides={sidebarState.title_overrides}
                               title={headerTitle}
@@ -2133,6 +2139,7 @@ function Shell({
                         return (
                           <ThreadShell
                             session={paneSession}
+                            openingHistoryKey={pane.key === openingHistoryKey ? openingHistoryKey : null}
                             sessions={topicSessions}
                             titleOverrides={sidebarState.title_overrides}
                             title={pane.title}
@@ -2159,6 +2166,7 @@ function Shell({
                             composerPortalTarget={context.composerPortalTarget}
                             navigationFrame={context.navigationFrame}
                             composerActive={context.active}
+                            onNavigationFocus={chatVisible && context.active && composerFocusTarget === pane.key ? consumeComposerFocus : undefined}
                             multiplePanes={context.multiplePanes}
                             composerInputAriaLabel={t("workbench.composerAria", {
                               title: pane.title,
@@ -2191,7 +2199,6 @@ function Shell({
               {view !== "chat" && view !== "overview" && (
                 <div className="absolute inset-0 flex flex-col">
                   {view === "remote" ? <LazyRemoteConnectionsPage
-                    mainNavigationExpanded={false}
                     hostChromeInset={showHostChrome}
                     onBackToChat={onBackToChat}
                   /> : <Suspense fallback={<StartupShell embedded />}>
@@ -2214,7 +2221,7 @@ function Shell({
                       titleOverrides={sidebarState.title_overrides}
                       sessions={topicSessions}
                       onSectionChange={onSettingsSectionChange}
-                      onLogout={onLogout}
+                      onLogout={isManagedDesktopWindow() ? undefined : onLogout}
                       onRestart={onRestart}
                       onNativeEngineRestart={onNativeEngineRestart}
                       isRestarting={isRestarting}
@@ -2228,7 +2235,6 @@ function Shell({
             </div>
             {managingConnections && !remoteConnections?.embeddedManagement && <div className="absolute inset-0 flex flex-col">
               <LazyRemoteConnectionsPage
-                mainNavigationExpanded={false}
                 hostChromeInset={showHostChrome}
                 onBackToChat={() => remoteConnections?.closeManagement()}
               />

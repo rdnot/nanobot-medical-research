@@ -11,6 +11,7 @@ import { TOAST_ACTION_MS } from "@/components/ui/toast";
 import type { NanobotClientOptions, RunState, StreamError } from "@/lib/nanobot-client";
 import { activateReloadCache, clearReloadCache, writeReloadCache } from "@/lib/reload-cache";
 import type {
+  ActiveDialogueRow,
   ChatSummary,
   ConnectionStatus,
   SessionAutomationJob,
@@ -40,6 +41,8 @@ let mockClientStatus: ConnectionStatus = "idle";
 const setWorkspaceScopeSpy = vi.fn();
 const errorHandlers = new Set<(error: StreamError) => void>();
 const statusHandlers = new Set<(status: ConnectionStatus) => void>();
+const activeDialogueHandlers = new Set<(rows: ActiveDialogueRow[]) => void>();
+const updateActiveDialogueSpy = vi.fn();
 const runStatusHandlers = new Set<(chatId: string, state: RunState) => void>();
 const runState = (startedAt: number | null): RunState => ({
   active: startedAt !== null, startedAt, latestTurnId: null, generation: 0, unsettled: false,
@@ -72,13 +75,6 @@ function escapeRegExp(value: string): string {
 
 function getTopBar(): HTMLElement {
   return screen.getByTestId("workspace-top-bar");
-}
-
-function openDrawer(): HTMLElement {
-  if (!screen.queryByTestId("mission-control-view")) {
-    fireEvent.click(screen.getByTestId("topbar-overview-button"));
-  }
-  return screen.getByTestId("mission-control-view");
 }
 
 function queryDrawerButton(drawer: HTMLElement, name: string): HTMLElement | null {
@@ -117,6 +113,7 @@ function mockFetchRoutes(routes: Record<string, unknown>): void {
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       const route = routes[String(input)]
+        ?? (String(input) === "/api/workspaces?locations=1" ? routes["/api/workspaces"] : undefined)
         ?? (String(input) === "/api/webui/sidebar-state" ? {} : undefined)
         ?? (/^\/api\/sessions\/[^/]+\/subagents$/.test(new URL(String(input), "http://localhost").pathname) ? { tasks: [] } : undefined);
       const body =
@@ -217,6 +214,8 @@ function baseSettingsPayload() {
       exec_path_append_set: false,
     },
     requires_restart: false,
+    restart_required_reasons: [],
+    restart_required_sections: [],
   };
 }
 
@@ -314,6 +313,12 @@ vi.mock("@/lib/nanobot-client", async (importOriginal) => {
   class MockClient {
     constructor(options: NanobotClientOptions) { clientOptions = options; }
     onTaskNotice = () => () => {};
+    onActiveDialogues = (handler: (rows: ActiveDialogueRow[]) => void) => {
+      activeDialogueHandlers.add(handler);
+      return () => activeDialogueHandlers.delete(handler);
+    };
+    requestActiveDialogues = vi.fn();
+    updateActiveDialogue = updateActiveDialogueSpy;
     get status() { return mockClientStatus; }
     setWorkspaceScope = setWorkspaceScopeSpy;
     defaultChatId = mockDefaultChatId;
@@ -389,6 +394,7 @@ import {
   loadSavedSecret,
 } from "@/lib/bootstrap";
 import App from "@/App";
+import { openOverview } from "./open-overview";
 import { mockBrowserFocus } from "./browser-focus";
 
 const defaultUseSessions = vi.mocked(useSessions).getMockImplementation()!;
@@ -430,6 +436,8 @@ describe("App layout", () => {
     setWorkspaceScopeSpy.mockClear();
     errorHandlers.clear();
     statusHandlers.clear();
+    activeDialogueHandlers.clear();
+    updateActiveDialogueSpy.mockClear();
     runStatusHandlers.clear();
     sessionUpdateHandlers.clear();
     sessionsChangedHandlers.clear();
@@ -444,7 +452,6 @@ describe("App layout", () => {
     localStorage.removeItem("nanobot-webui.sidebar.width");
     localStorage.removeItem("nanobot-webui.sidebar.completed-runs.v1");
     localStorage.removeItem("nanobot-webui.sidebar.session-updates.v1");
-    localStorage.removeItem("nanobot-webui.collapsed-pane-groups.v1");
     localStorage.removeItem("nanobot-webui.restartStartedAt");
     localStorage.removeItem("nanobot-webui.restartRoute");
     vi.mocked(fetchBootstrap).mockReset().mockResolvedValue({
@@ -729,7 +736,7 @@ describe("App layout", () => {
     expect(main).not.toHaveAttribute("style");
     const topBar = getTopBar();
     expect(topBar).toBeInTheDocument();
-    openDrawer();
+    await openOverview();
     expect(main).not.toHaveAttribute("style");
   });
 
@@ -909,7 +916,6 @@ describe("App layout", () => {
     expect(window.location.hash).toBe(originalHash);
     expect(document.title).toBe(originalTitle);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     fireEvent.click(within(topBar).getByTestId("topbar-new-chat-button"));
     expect(window.location.hash).toBe("#/new");
     expect(screen.queryByRole("textbox", { name: "SSH address" })).not.toBeInTheDocument();
@@ -929,11 +935,17 @@ describe("App layout", () => {
     });
     render(<App />);
     const topBar = await screen.findByTestId("workspace-top-bar");
-    fireEvent.pointerDown(await within(topBar).findByRole("button", { name: "Switch host" }), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Manage connections" }));
+    fireEvent.click(within(topBar).getByRole("button", { name: "Settings" }));
+    const switchView = await within(topBar).findByRole("button", { name: "Switch view" });
+    fireEvent.pointerDown(switchView, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remote connections" }));
     expect(await screen.findByRole("region", { name: "Remote connections" })).toBeVisible();
-    fireEvent.click(within(topBar).getByRole("button", { name: "Apps" }));
-    expect(await screen.findByRole("heading", { name: "Apps" })).toBeVisible();
+    expect(within(topBar).getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Remote connections");
+    fireEvent.pointerDown(switchView, { button: 0, ctrlKey: false });
+    expect(screen.getByRole("menuitem", { name: "Remote connections" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Apps" }));
+    expect(await screen.findByRole("heading", { name: "Apps" }, { timeout: 4000 })).toBeInTheDocument();
+    expect(within(topBar).getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Apps");
     expect(screen.queryByRole("region", { name: "Remote connections" })).not.toBeInTheDocument();
     expect(window.location.hash).toBe("#/apps");
   });
@@ -1074,9 +1086,9 @@ describe("App layout", () => {
     expect(within(switcher).getByRole("menuitem", {
       name: "first private message",
     })).toBeInTheDocument();
-    expect(within(switcher).getByRole("menuitem", {
+    expect(within(switcher).queryByRole("menuitem", {
       name: "second private message",
-    })).toBeInTheDocument();
+    })).not.toBeInTheDocument();
 
     // Native capture delays the update callback, so React can run the route
     // cleanup effect before it. Do not replace transitionSession with a sync mock.
@@ -1104,25 +1116,19 @@ describe("App layout", () => {
       await waitFor(() => expect(document.title).toBe("first private message"));
       expect(screen.queryByRole("button", { name: "Temporary chat" })).not.toBeInTheDocument();
 
-      const reopenSwitcher = openQuickSwitcher();
       if (pendingCapture) {
-        fireEvent.click(within(reopenSwitcher).getByRole("menuitem", { name: "second private message" }));
+        fireEvent.click(within(openQuickSwitcher()).getByRole("menuitem", { name: "second private message" }));
         expect(window.location.hash).toBe(firstHash);
         expect(captures).toHaveLength(1);
       }
-      fireEvent.click(within(openQuickSwitcher()).getByRole("menuitem", {
+      fireEvent.click(within(topBar).getByRole("button", {
         name: "Close temporary chat: first private message",
       }));
       await completeCaptures();
       await waitFor(() => expect(window.location.hash).toBe(secondHash));
       expect(within(topBar).getAllByText("second private message").length).toBeGreaterThan(0);
-      const afterCloseSwitcher = openQuickSwitcher();
-      expect(within(afterCloseSwitcher).queryByRole("menuitem", {
-        name: "first private message",
-      })).not.toBeInTheDocument();
-      expect(within(afterCloseSwitcher).getByRole("menuitem", {
-        name: "second private message",
-      })).toBeInTheDocument();
+      expect(within(topBar).queryByRole("button", { name: "Switch session" })).not.toBeInTheDocument();
+      expect(within(topBar).getByRole("button", { name: "Close temporary chat: second private message" })).toBeInTheDocument();
       expect(discardTemporaryChatSpy).toHaveBeenCalledTimes(1);
 
       unmount();
@@ -1172,7 +1178,7 @@ describe("App layout", () => {
     expect(temporaryTooltip).toHaveTextContent("Temporary chat");
     await user.unhover(heroTemporaryToggle);
 
-    fireEvent.click(getDrawerButton(openDrawer(), "Existing topic"));
+    fireEvent.click(getDrawerButton(await openOverview(), "Existing topic"));
     expect(window.location.hash).toBe("#/chat/websocket%3Aexisting-chat");
     expect(screen.queryByRole("button", { name: "Temporary chat" })).not.toBeInTheDocument();
 
@@ -1291,7 +1297,7 @@ describe("App layout", () => {
     if (entry === "chat toolbar") {
       fireEvent.click(await screen.findByTestId("topbar-new-chat-button"));
     } else {
-      const projectSection = await within(openDrawer()).findByRole("region", { name: "selected-project" });
+      const projectSection = await within(await openOverview()).findByRole("region", { name: "selected-project" });
       fireEvent.click(within(projectSection).getByRole("button", { name: "Start a new topic in selected-project" }));
     }
     await waitFor(() => expect(window.location.hash).toBe("#/new"));
@@ -1331,7 +1337,7 @@ describe("App layout", () => {
       await screen.findByText("Topic unarchived");
       expect(createChatSpy).toHaveBeenCalledWith(projectScope);
       expect(input()).toHaveValue("Newer topic");
-      fireEvent.click(await findDrawerButton(openDrawer(), "New topic"));
+      fireEvent.click(await findDrawerButton(await openOverview(), "New topic"));
     } else {
       expect(createChatSpy).not.toHaveBeenCalled();
       expect(screen.getByRole("button", { name: "Switch directory" })).toHaveTextContent("selected-project");
@@ -2126,7 +2132,7 @@ describe("App layout", () => {
     });
     render(<App />);
     const topBar = await screen.findByTestId("workspace-top-bar");
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     await findDrawerButton(drawer, "推特大战场");
     fireEvent.click(within(topBar).getByRole("button", { name: "Automations" }));
     fireEvent.click(await screen.findByRole("button", { name: /Drink water/ }));
@@ -2456,7 +2462,7 @@ describe("App layout", () => {
     render(<App />);
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     expect(await findDrawerButton(drawer, "First chat")).toBeInTheDocument();
     fireEvent.pointerDown(within(drawer).getByLabelText("Topic actions for First chat"), {
       button: 0,
@@ -2473,7 +2479,7 @@ describe("App layout", () => {
     vi.useRealTimers();
     expect(deleteChatSpy).toHaveBeenCalledTimes(1);
     expect(deleteChatSpy).toHaveBeenCalledWith("websocket:chat-a");
-    const reopen = openDrawer();
+    const reopen = await openOverview();
     expect(getDrawerButton(reopen, "Second chat")).toBeInTheDocument();
     expect(document.body.style.pointerEvents).not.toBe("none");
 
@@ -2496,7 +2502,7 @@ describe("App layout", () => {
     render(<App />);
     await screen.findByTestId("workspace-top-bar");
     act(() => statusHandlers.forEach(handler => handler("open")));
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     const menu = async (id: string, name: string) => {
       fireEvent.pointerDown(await within(drawer).findByLabelText(`Topic actions for Topic ${id}`), { button: 0 });
       const item = await screen.findByRole("menuitem", { name });
@@ -2515,10 +2521,10 @@ describe("App layout", () => {
     fireEvent.click(await findDrawerButton(drawer, "Topic a"));
     await screen.findByRole("button", { name: "notes.txt" }, { timeout: 5000 });
     await archiveComposer(outcome === "expiry");
-    expect(queryDrawerButton(openDrawer(), "Topic a")).not.toBeInTheDocument();
+    expect(queryDrawerButton(await openOverview(), "Topic a")).not.toBeInTheDocument();
     if (outcome === "Undo") {
       fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-      const topic = await findDrawerButton(openDrawer(), "Topic a");
+      const topic = await findDrawerButton(await openOverview(), "Topic a");
       await act(async () => { fireEvent.click(topic); });
       expect(screen.getByRole("textbox", { name: "Message Topic a" })).toHaveValue("Unsent");
       expect(screen.getByRole("button", { name: "notes.txt" })).toBeVisible();
@@ -2552,10 +2558,12 @@ describe("App layout", () => {
   it("advances through same-project replies in panel order, then returns to Overview", async () => {
     const topics = archiveTopics(["a", "other", "recent", "b", "c"]);
     topics[1].workspaceScope = { project_path: "/other", project_name: "Other", access_mode: "restricted" };
-    topics[2].conversationActivityMs = Date.now();
-    localStorage.setItem("nanobot-webui.sidebar.session-updates.v1", JSON.stringify(["chat-other", "chat-c", "chat-b"]));
     await openArchiveTarget(topicKey("a"), {}, topics);
-    for (const expected of [topicKey("b"), topicKey("c"), null]) {
+    const rows = ["other", "recent", "c", "b"].map((id, i) => ({ key: topicKey(id), sequence: i + 1,
+      active_until_ms: Date.now() + 60_000, viewed_until_ms: 0, unread: id !== "recent",
+      running: false, recovery: false, queued: false }));
+    act(() => activeDialogueHandlers.forEach(handler => handler(rows)));
+    for (const expected of [topicKey("c"), topicKey("b"), null]) {
       fireEvent.click(await within(getTopBar()).findByRole("button", { name: "Archive session" }));
       await waitFor(() => expect(window.location.hash).toBe(expected ? `#/chat/${encodeURIComponent(expected)}` : "#/overview"));
     }
@@ -2707,7 +2715,7 @@ describe("App layout", () => {
     if (outcome === "failure") deleteChatSpy.mockRejectedValueOnce(new Error("Offline"));
     const { unmount } = render(<App />);
     await screen.findByTestId("workspace-top-bar");
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     fireEvent.pointerDown(await within(drawer).findByLabelText("Topic actions for Review notes"), { button: 0 });
     const deleteItem = await screen.findByRole("menuitem", { name: "Delete" });
     vi.useFakeTimers();
@@ -2727,7 +2735,7 @@ describe("App layout", () => {
       expect(deleteChatSpy).not.toHaveBeenCalled();
     }
     if (outcome !== "unmount") {
-      expect(getDrawerButton(openDrawer(), "Review notes")).toBeVisible();
+      expect(getDrawerButton(drawer, "Review notes")).toBeVisible();
     }
   });
 
@@ -2746,7 +2754,7 @@ describe("App layout", () => {
       });
     render(<App />);
     await screen.findByTestId("workspace-top-bar");
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     fireEvent.pointerDown(await within(drawer).findByLabelText("Topic actions for Topic b"), { button: 0 });
     const deleteItem = await screen.findByRole("menuitem", { name: "Delete" });
     vi.useFakeTimers();
@@ -2798,7 +2806,7 @@ describe("App layout", () => {
       ? new Promise((_, reject) => { fail = reject; }) : new Promise<void>(resolve => { succeed = resolve; }));
     render(<App />);
     await screen.findByTestId("workspace-top-bar");
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     fireEvent.click(await within(drawer).findByRole("button", { name: "Select: Topic a" }));
     const bar = within(screen.getByTestId("mission-control-batch-bar"));
     fireEvent.click(bar.getByRole("button", { name: "Select all" }));
@@ -2847,7 +2855,7 @@ describe("App layout", () => {
     render(<App />);
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     await findDrawerButton(drawer, "First chat");
 
     fireEvent.pointerDown(within(drawer).getByLabelText(/First chat.*话题操作/), {
@@ -2878,7 +2886,7 @@ describe("App layout", () => {
     expect(deleteChatSpy).toHaveBeenCalledTimes(1);
 
     vi.useRealTimers();
-    const reopen = openDrawer();
+    const reopen = await openOverview();
     fireEvent.pointerDown(within(reopen).getByLabelText(/First chat.*话题操作/), { button: 0 });
     const deleteAgain = await screen.findByRole("menuitem", { name: "删除" });
     vi.useFakeTimers();
@@ -2928,7 +2936,7 @@ describe("App layout", () => {
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     for (const title of ["First", "First", "Second"]) {
       await user.click(screen.getByTestId("topbar-overview-button"));
-      const overview = screen.getByTestId("mission-control-view");
+      const overview = await screen.findByTestId("mission-control-view");
       expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
       await user.click(await findDrawerButton(overview, `${title} mobile chat`));
       await waitFor(() => expect(screen.queryByTestId("mission-control-view")).not.toBeInTheDocument());
@@ -2964,7 +2972,7 @@ describe("App layout", () => {
     render(<App />);
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     await findDrawerButton(drawer, "Existing chat");
 
     fireEvent.pointerDown(
@@ -3003,7 +3011,7 @@ describe("App layout", () => {
     const firstRender = render(<App />);
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     act(() => statusHandlers.forEach((handler) => handler("open")));
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     const route = window.location.hash;
     const startRename = async () => {
       fireEvent.pointerDown(within(drawer).getByRole("button", { name: "Topic actions for Existing chat" }), { button: 0 });
@@ -3040,7 +3048,7 @@ describe("App layout", () => {
     firstRender.unmount();
     render(<App />);
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
-    expect(await findDrawerButton(openDrawer(), "Renamed topic")).toBeInTheDocument();
+    expect(await findDrawerButton(await openOverview(), "Renamed topic")).toBeInTheDocument();
   });
 
   it.each([false, true])("uses renamed topic titles in mention candidates and sends across reloads (split=%s)", async (split) => {
@@ -3074,7 +3082,7 @@ describe("App layout", () => {
     await act(async () => { await import("@/components/thread/ThreadShell"); });
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     act(() => statusHandlers.forEach((handler) => handler("open")));
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     fireEvent.pointerDown(await within(drawer).findByRole("button", { name: "Topic actions for Generated title" }), { button: 0 });
     await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
     const name = within(drawer).getByRole("textbox", { name: "Topic name" });
@@ -3106,7 +3114,7 @@ describe("App layout", () => {
     firstRender.unmount();
     render(<App />);
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
-    const restoredOverview = openDrawer();
+    const restoredOverview = await openOverview();
     await findDrawerButton(restoredOverview, "会话编辑");
     if (split) {
       await user.click(await findDrawerButton(restoredOverview, "Source"));
@@ -3188,7 +3196,7 @@ describe("App layout", () => {
     act(() => {
       statusHandlers.forEach((handler) => handler("open"));
     });
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     expect(within(drawer).getByText("Loading")).toBeInTheDocument();
     expect(setSidebarStateSpy).not.toHaveBeenCalled();
     await waitFor(() =>
@@ -3266,7 +3274,7 @@ describe("App layout", () => {
     render(<App />);
     await screen.findByTestId("workspace-top-bar");
     act(() => statusHandlers.forEach((handler) => handler("open")));
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     expect(within(drawer).getByText("Loading")).toBeInTheDocument();
     await waitFor(() => expect(sidebarReads).toBe(2), { timeout: 5_000 });
     await act(async () => {});
@@ -3332,7 +3340,7 @@ describe("App layout", () => {
     render(<App />);
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     await findDrawerButton(drawer, "Working chat");
 
     act(() => {
@@ -3350,7 +3358,7 @@ describe("App layout", () => {
     await act(async () => {
       fireEvent.click(getDrawerButton(drawer, "Working chat"));
     });
-    expect(within(openDrawer()).queryByRole("img", { name: "New activity" }))
+    expect(within(await openOverview()).queryByRole("img", { name: "New activity" }))
       .not.toBeInTheDocument();
   });
 
@@ -3377,7 +3385,7 @@ describe("App layout", () => {
     render(<App />);
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     await findDrawerButton(drawer, "Active work");
 
     await act(async () => {
@@ -3385,7 +3393,7 @@ describe("App layout", () => {
     });
     await waitFor(() => expect(document.title).toContain("Active work"));
 
-    const open = openDrawer();
+    const open = await openOverview();
     act(() => {
       for (const handler of runStatusHandlers) handler("chat-a", runState(12_345));
     });
@@ -3401,7 +3409,7 @@ describe("App layout", () => {
     await act(async () => {
       fireEvent.click(getDrawerButton(open, "Active work"));
     });
-    expect(within(openDrawer()).queryByRole("img", { name: "New activity" }))
+    expect(within(await openOverview()).queryByRole("img", { name: "New activity" }))
       .not.toBeInTheDocument();
   });
 
@@ -3428,26 +3436,39 @@ describe("App layout", () => {
     render(<App />);
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     await act(async () => {
       fireEvent.click(await findDrawerButton(drawer, "Open chat"));
     });
 
-    act(() => {
-      for (const handler of sessionUpdateHandlers) handler("chat-b", "thread");
-    });
+    act(() => { statusHandlers.forEach(handler => handler("open")); });
+    act(() => { sessionUpdateHandlers.forEach(handler => handler("chat-b", "thread")); });
+    act(() => { sessionUpdateHandlers.forEach(handler => handler("chat-b", "thread")); });
 
-    const reopened = openDrawer();
+    const reopened = await openOverview();
     expect(within(reopened).getByRole("img", { name: "New activity" })).toBeInTheDocument();
 
     await act(async () => {
       fireEvent.click(getDrawerButton(reopened, "Scheduled update target"));
     });
 
-    const afterReading = openDrawer();
+    const afterReading = await openOverview();
     expect(within(afterReading).queryByRole("img", { name: "New activity" })).not.toBeInTheDocument();
     await act(async () => { fireEvent.click(getDrawerButton(afterReading, "Open chat")); });
-    expect(screen.getByRole("button", { name: /Scheduled update target.*Recently viewed/ })).toBeVisible();
+    expect(updateActiveDialogueSpy.mock.calls).toEqual([
+      ["websocket:chat-a", { viewed: true, unread: false }],
+      ["websocket:chat-b", { unread: true }],
+      ["websocket:chat-b", { viewed: true, unread: false }],
+      ["websocket:chat-a", { viewed: true, unread: false }],
+    ]);
+    act(() => activeDialogueHandlers.forEach(handler => handler([{
+      key: "websocket:chat-b", sequence: 2, viewed_until_ms: Date.now() + 60_000, active_until_ms: 0,
+      running: false, queued: false, recovery: false, unread: false,
+    }])));
+    const activePanel = screen.getByRole("region", { name: "Active conversations" });
+    const activeRow = within(activePanel).getByRole("button", { name: /Scheduled update target/ });
+    expect(activeRow).toBeVisible();
+    expect(within(activeRow).queryByRole("img")).toBeNull();
   });
 
   it("restores sidebar runs from lifecycle replay without reviving them from stale session rows", async () => {
@@ -3478,7 +3499,7 @@ describe("App layout", () => {
     const { rerender } = render(<App />);
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     await waitFor(() => expect(attachSpy).toHaveBeenCalledWith("chat-a"));
     expect(within(drawer).queryByRole("img", { name: "Agent running" })).not.toBeInTheDocument();
     act(() => {
@@ -3527,7 +3548,7 @@ describe("App layout", () => {
     expect(window.location.hash).toBe(
       `#/chat/${encodeURIComponent("websocket:chat-a")}`,
     );
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     expect(Boolean(queryDrawerButton(drawer, "Active after reload"))).toBe(!archived);
   });
 
@@ -3998,7 +4019,7 @@ describe("App layout", () => {
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const topBar = getTopBar();
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     expect(within(drawer).getByText("Q2 roadmap")).toBeInTheDocument();
     expect(within(drawer).queryByText("Travel ideas")).not.toBeInTheDocument();
     const newChatButton = within(topBar).getByTestId("topbar-new-chat-button");
@@ -4185,7 +4206,7 @@ describe("App layout", () => {
     expect(screen.queryByRole("button", { name: "Layout" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add pane" })).not.toBeInTheDocument();
 
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     fireEvent.pointerDown(within(drawer).getByRole("button", {
       name: "Topic actions for Alpha child",
     }), { button: 0, ctrlKey: false });
@@ -4222,7 +4243,8 @@ describe("App layout", () => {
         fireEvent.click(within(search).getByRole("button", { name: /child topic/ }));
       } else {
         const breadcrumb = within(getTopBar()).getByRole("navigation", { name: "Breadcrumb" });
-        fireEvent.click(within(breadcrumb).getByRole("button", { name: "child topic" }));
+        await userEvent.setup().click(within(breadcrumb).getByRole("button", { name: "child topic" }));
+        await waitFor(() => expect(screen.getByRole("textbox", { name: "Message child topic" })).toHaveFocus());
       }
       await waitFor(() => expect(screen.getByTestId("workbench-pane-websocket:child")).toHaveAttribute("data-active", "true"));
       expect(capture).toHaveBeenCalledTimes(mobile ? 1 : 0);
@@ -4265,7 +4287,7 @@ describe("App layout", () => {
     act(() => {
       statusHandlers.forEach((handler) => handler("open"));
     });
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     await findDrawerButton(drawer, "Solo pane");
     setSidebarStateSpy.mockClear();
 
@@ -4326,7 +4348,7 @@ describe("App layout", () => {
     act(() => {
       statusHandlers.forEach((handler) => handler("open"));
     });
-    const firstDrawer = openDrawer();
+    const firstDrawer = await openOverview();
     await findDrawerButton(firstDrawer, "Solo pane");
     fireEvent.pointerDown(within(firstDrawer).getByRole("button", {
       name: "Topic actions for Solo pane",
@@ -4426,7 +4448,7 @@ describe("App layout", () => {
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Rows" }));
     expect(grid).toHaveAttribute("data-layout", "rows");
 
-    fireEvent.click(getDrawerButton(openDrawer(), "Beta"));
+    fireEvent.click(getDrawerButton(await openOverview(), "Beta"));
     await waitFor(() => {
       const nextGrid = screen.getByTestId("pane-grid");
       expect(Array.from(nextGrid.children).map((pane) => pane.getAttribute("aria-label")))
@@ -4434,7 +4456,7 @@ describe("App layout", () => {
       expect(nextGrid).toHaveAttribute("data-layout", "columns");
     });
 
-    fireEvent.click(getDrawerButton(openDrawer(), "Alpha"));
+    fireEvent.click(getDrawerButton(await openOverview(), "Alpha"));
     await waitFor(() => {
       const restoredGrid = screen.getByTestId("pane-grid");
       expect(Array.from(restoredGrid.children).map((pane) => pane.getAttribute("aria-label")))
@@ -4442,7 +4464,8 @@ describe("App layout", () => {
       expect(restoredGrid).toHaveAttribute("data-layout", "rows");
     });
 
-    fireEvent.click(within(getTopBar()).getByRole("button", { name: "Alpha" }));
+    const breadcrumb = within(getTopBar()).getByRole("navigation", { name: "Breadcrumb" });
+    fireEvent.click(within(breadcrumb).getByRole("button", { name: "Alpha" }));
     const restoredInput = await screen.findByRole("textbox", { name: "Message Alpha" });
     expect(restoredInput).toHaveValue("keep this Alpha draft");
     expect(within(await screen.findByTestId("composer-chip")).getByRole("button", { name: "alpha-notes.txt" })).toBeVisible();
@@ -4507,7 +4530,7 @@ describe("App layout", () => {
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     expect((await screen.findByTestId("pane-grid", {}, { timeout: 5_000 })).children).toHaveLength(2);
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     fireEvent.pointerDown(within(drawer).getByRole("button", {
       name: "Topic actions for New topic",
     }), { button: 0, ctrlKey: false });
@@ -4623,6 +4646,16 @@ describe("App layout", () => {
     expect(window.location.hash).toBe("#/new");
   });
 
+  it("lets the user type immediately after clicking New topic", async () => {
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId("topbar-new-chat-button"));
+    const composer = await screen.findByRole("textbox", { name: "Message input" });
+    await waitFor(() => expect(composer).toHaveFocus());
+    await user.keyboard("Hello");
+    expect(composer).toHaveValue("Hello");
+  });
+
   it("exposes the new chat keyboard shortcut in the top bar tooltip", async () => {
     render(<App />);
 
@@ -4715,7 +4748,7 @@ describe("App layout", () => {
     expect(await screen.findByTestId("thread-welcome-mark")).toBeInTheDocument();
     expect(within(topBar).getByRole("button", { name: "Settings" })).toBeInTheDocument();
 
-    const drawer = openDrawer();
+    const drawer = await openOverview();
     expect(within(drawer).getByText("Existing chat")).toBeInTheDocument();
   });
 

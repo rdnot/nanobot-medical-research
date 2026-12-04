@@ -365,7 +365,8 @@
     "loading": {
       "connecting": "正在連線到 nanobot",
       "boot": "正在載入 nanobot",
-      "failed": "無法載入此頁面。請返回，或重新整理頁面再試。"
+      "failed": "無法載入此頁面。",
+      "reloadPage": "重新整理頁面"
     },
     "error": {
       "title": "無法連線到 nanobot",
@@ -1361,7 +1362,7 @@
       "finishingConnection": "正在完成連線",
       "activatingTools": "正在啟用工具",
       "connected": "已連線。",
-      "connectionFailed": "連線失敗。",
+      "connectionFailed": "連線失敗",
       "connectionCancelled": "已取消連線。",
       "reloadFailed": "已登入，但 nanobot 無法連接這些工具。請嘗試重新啟動 nanobot。",
       "oauthFailed": "無法連線，請重新登入。",
@@ -1387,6 +1388,7 @@
       "selectedCount": "已啟用 {{count}} 個",
       "noMatchingTools": "找不到符合的工具",
       "applyChanges": "儲存變更",
+      "requestTimeout": "請求逾時",
       "connectionDetails": "連線詳細資料",
       "credentials": "憑證",
       "none": "無",
@@ -1907,9 +1909,7 @@
       "running": "執行中",
       "queued": "排隊中",
       "recovery": "需要處理",
-      "updated": "有新回覆",
-      "viewed": "最近查看",
-      "recent": "最近聊過"
+      "updated": "有新回覆"
     },
     "activity": {
       "waiting": "待確認",
@@ -1924,6 +1924,7 @@
     "pin": "置頂",
     "unpin": "取消置頂",
     "rename": "重新命名",
+    "doubleClickRename": "按兩下標題即可重新命名",
     "renamePlaceholder": "話題名稱",
     "renameProjectTitle": "專案改名",
     "renameProjectDescription": "僅修改 WebUI 側欄中的專案名稱",
@@ -1995,7 +1996,6 @@
         "cancelled": "已取消",
         "interrupted": "已中斷"
       },
-      "interruptedHelp": "後端重新啟動時此任務尚未結束，任務沒有自動恢復或重新執行。",
       "workTitle": "子任務",
       "progress": "已完成 {{completed}} / {{total}} 項",
       "running": "{{count}} 項進行中",
@@ -2096,7 +2096,7 @@
       "newChat": "開始新話題",
       "toggleTheme": "切換佈景主題",
       "settings": "開啟設定",
-      "sessionInfo": "對話詳細資料"
+      "sessionInfo": "此對話的自動任務"
     },
     "sessionInfo": {
       "automations": "自動任務",
@@ -2353,6 +2353,8 @@
     "expandUserMessage": "展開",
     "collapseUserMessage": "收起",
     "turnLatencyTitle": "回覆耗時",
+    "fileEditDiffUnavailable": "無法顯示合併差異",
+    "fileEditNoNetChanges": "無淨變更",
     "fileEditViewDiff": "檢視修改",
     "fileEditViewLargeDiff": "展開修改",
     "fileEditUnchangedLinesHidden": "已隱藏 {{count}} 行未修改內容",
@@ -2771,13 +2773,21 @@
       "absolutePathRequired": "請輸入這台機器上的絕對資料夾路徑。"
     },
     "picker": {
+      "desktop": "桌面",
+      "home": "個人資料夾",
+      "homeDirectory": "家目錄",
+      "thisPc": "我的電腦",
+      "drives": "裝置和磁碟機",
+      "localDisk": "本機磁碟",
+      "drive": "磁碟機",
+      "noDrives": "找不到磁碟機",
+      "suggestions": "建議的資料夾",
       "favorites": "收藏",
       "recent": "最近專案",
       "pin": "收藏 {{name}}",
       "unpin": "取消收藏 {{name}}",
       "description": "選擇當前主機已有資料夾，確認後生效",
-      "shortcuts": "快捷位置",
-      "favoriteHint": "點擊資料夾旁的星號收藏。",
+      "shortcuts": "位置",
       "loading": "正在載入資料夾",
       "truncated": "已顯示 500 個資料夾，繼續輸入路徑以縮小範圍。",
       "hidden": "顯示隱藏",

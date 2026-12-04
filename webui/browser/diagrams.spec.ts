@@ -169,9 +169,18 @@ test("a real blocked Worker hits its deadline while sibling diagrams finish", as
   await page.route("**/pele.worker.ts?*", async (route) => {
     if (held) { await route.continue(); return; }
     held = true;
-    await route.fulfill({ contentType: "application/javascript", body: 'self.onmessage = () => { postMessage({kind:"started"}); while (true) {} };' });
+    await route.fulfill({ contentType: "application/javascript", body: `
+      self.onmessage = () => {
+        postMessage({ kind: "started" });
+        console.debug("blocking diagram worker");
+        while (true) {}
+      };` });
   });
-  await page.goto("/browser/fixture.html?case=diagrams&multiple");
+  // The render deadline starts at the worker's handshake, not at page load.
+  await Promise.all([
+    page.waitForEvent("console", (message) => message.text() === "blocking diagram worker"),
+    page.goto("/browser/fixture.html?case=diagrams&multiple"),
+  ]);
   const blocks = page.getByTestId("mermaid-block");
   await expect(page.getByText("The diagram took too long", { exact: false })).toBeVisible();
   await expect(blocks.locator("img")).toHaveCount(2);
@@ -182,12 +191,14 @@ test("a real blocked Worker hits its deadline while sibling diagrams finish", as
 });
 
 
-test("an enlarged diagram keeps its camera through resize and recoloring", async ({ page }) => {
-  await page.goto("/browser/fixture.html?case=diagrams");
+test("an enlarged diagram has a solid reading surface and keeps its camera through resize and recoloring", async ({ page }) => {
+  await page.goto("/browser/fixture.html?case=diagrams&reading");
   const block = page.getByTestId("mermaid-block");
   await loadedImage(block.locator("img"));
   await block.getByRole("button", { name: "Enlarge diagram" }).click();
   const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(dialog).toHaveCSS("backdrop-filter", "none");
   await dialog.getByRole("button", { name: "Zoom in" }).click();
   const fit = dialog.getByRole("button", { name: "Fit image" });
   await expect(fit).toHaveText("150%");
@@ -198,6 +209,7 @@ test("an enlarged diagram keeps its camera through resize and recoloring", async
   await expect(dialog.locator("img")).toHaveAttribute("src", before!);
   await page.evaluate(() => document.documentElement.classList.toggle("dark"));
   await expect(dialog.locator("img")).not.toHaveAttribute("src", before!);
+  await expect(dialog).toHaveCSS("background-color", "rgb(56, 56, 56)");
   await expect(fit).toHaveText("150%");
   await dialog.press("Escape");
   await expect(dialog).not.toBeVisible();

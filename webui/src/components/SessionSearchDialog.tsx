@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type KeyboardEvent, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Search, X } from "@/icons";
 import { useTranslation } from "react-i18next";
 
@@ -86,6 +86,7 @@ interface SessionSearchDialogProps {
   defaultWorkspacePath?: string | null;
   messageCache?: ThreadMessageCache;
   onOpenChange: (open: boolean) => void;
+  onPresenceChange?: (present: boolean) => void;
   onSelect: (key: string) => void;
 }
 
@@ -126,11 +127,13 @@ export function SessionSearchDialog({
   defaultWorkspacePath = null,
   messageCache,
   onOpenChange,
+  onPresenceChange,
   onSelect,
 }: SessionSearchDialogProps) {
   const { t, i18n } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
+  const contentRef = useCallback((node: HTMLDivElement | null) => onPresenceChange?.(!!node), [onPresenceChange]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -207,7 +210,6 @@ export function SessionSearchDialog({
   ]);
 
   const sessionResults = useMemo<SessionSearchResult[]>(() => {
-    if (!open) return [];
     const parsed = parseSessionSearchQuery(searchQuery);
     const results: SessionSearchResult[] = [];
     for (const entry of enrichedSessions) {
@@ -249,7 +251,6 @@ export function SessionSearchDialog({
   }, [
     enrichedSessions,
     messageCache,
-    open,
     searchQuery,
     searchRevision,
   ]);
@@ -304,8 +305,9 @@ export function SessionSearchDialog({
     onSelect(key);
   };
 
-  const restoreInputFocus = () => {
-    if (!isCoarsePointer()) inputRef.current?.focus({ preventScroll: true });
+  const clearSearch = (focusInput: boolean) => {
+    setQuery("");
+    if (focusInput) inputRef.current?.focus({ preventScroll: true });
   };
 
   const handleDialogKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -335,12 +337,12 @@ export function SessionSearchDialog({
 
   const placeholderText = "in:project is:archived is:live @handle";
 
-  if (!open) return null;
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        ref={contentRef}
         placement="top"
+        {...(!open ? { inert: "" } : {})}
         showCloseButton={false}
         overlayClassName="bg-black/20 backdrop-blur-[2px] dark:bg-black/45"
         onOpenAutoFocus={(event) => {
@@ -374,18 +376,15 @@ export function SessionSearchDialog({
             onChange={(event) => setQuery(event.target.value)}
             placeholder={placeholderText}
             aria-label={t("sidebar.searchAria")}
-            className="h-full min-w-0 flex-1 bg-transparent text-reading text-foreground outline-none placeholder:text-muted-foreground/65"
+            className="h-full min-w-0 flex-1 bg-transparent text-reading text-foreground outline-none placeholder:text-foreground"
           />
           {query ? (
             <button
               type="button"
               tabIndex={-1}
               aria-label={t("common.clearSearch")}
-              onClick={() => {
-                setQuery("");
-                restoreInputFocus();
-              }}
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/65 transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+              onClick={() => clearSearch(!isCoarsePointer())}
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground/65 transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
             >
               <X className="h-3.5 w-3.5" aria-hidden />
             </button>
@@ -410,7 +409,16 @@ export function SessionSearchDialog({
               </div>
             ) : sessionResults.length === 0 ? (
               <div className="px-2 py-7 text-ui text-muted-foreground">
-                {emptyLabel}
+                <p>{emptyLabel}</p>
+                {normalizedQuery && (
+                  <button
+                    type="button"
+                    onClick={() => clearSearch(true)}
+                    className="mt-1 inline-flex min-h-11 items-center rounded-md text-foreground underline underline-offset-4"
+                  >
+                    {t("common.clearSearch")}
+                  </button>
+                )}
               </div>
             ) : (
               <ul className={cn(itemCount > 6 && "pb-3")}>

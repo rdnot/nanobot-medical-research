@@ -365,7 +365,8 @@
     "loading": {
       "connecting": "nanobot に接続中",
       "boot": "nanobot を読み込み中",
-      "failed": "この画面を読み込めませんでした。戻るか、ページを再読み込みしてお試しください。"
+      "failed": "このページを読み込めませんでした。",
+      "reloadPage": "ページを再読み込み"
     },
     "error": {
       "title": "nanobot に接続できませんでした",
@@ -1361,7 +1362,7 @@
       "finishingConnection": "接続を完了しています",
       "activatingTools": "ツールを有効にしています",
       "connected": "接続しました。",
-      "connectionFailed": "接続に失敗しました。",
+      "connectionFailed": "接続に失敗しました",
       "connectionCancelled": "接続をキャンセルしました。",
       "reloadFailed": "サインインしましたが、nanobot はツールに接続できませんでした。nanobot を再起動してください。",
       "oauthFailed": "接続できません。もう一度サインインしてください。",
@@ -1387,6 +1388,7 @@
       "selectedCount": "{{count}} 件有効",
       "noMatchingTools": "一致するツールはありません",
       "applyChanges": "変更を保存",
+      "requestTimeout": "リクエストがタイムアウトしました",
       "connectionDetails": "接続情報",
       "credentials": "認証情報",
       "none": "なし",
@@ -1907,9 +1909,7 @@
       "running": "実行中",
       "queued": "順番待ち",
       "recovery": "要確認",
-      "updated": "新しい返信",
-      "viewed": "最近閲覧",
-      "recent": "最近のやり取り"
+      "updated": "新しい返信"
     },
     "activity": {
       "waiting": "確認待ち",
@@ -1924,6 +1924,7 @@
     "pin": "ピン留め",
     "unpin": "ピン留めを解除",
     "rename": "名前を変更",
+    "doubleClickRename": "ダブルクリックして名前を変更",
     "renamePlaceholder": "トピック名",
     "renameProjectTitle": "プロジェクト名を変更",
     "renameProjectDescription": "WebUI のサイドバーに表示するプロジェクト名だけを変更します。",
@@ -1995,7 +1996,6 @@
         "cancelled": "キャンセル済み",
         "interrupted": "中断"
       },
-      "interruptedHelp": "タスクの完了前にサーバーが再起動しました。タスクは自動的に再実行されていません。",
       "workTitle": "サブタスク",
       "progress": "{{total}} 件中 {{completed}} 件完了",
       "running": "実行中: {{count}}",
@@ -2096,7 +2096,7 @@
       "newChat": "新しいトピックを開始",
       "toggleTheme": "ヘッダーからテーマを切り替える",
       "settings": "設定を開く",
-      "sessionInfo": "セッション詳細"
+      "sessionInfo": "このチャットの自動タスク"
     },
     "sessionInfo": {
       "automations": "自動タスク",
@@ -2354,6 +2354,8 @@
     "expandUserMessage": "さらに表示",
     "collapseUserMessage": "折りたたむ",
     "turnLatencyTitle": "応答時間（全行程）",
+    "fileEditDiffUnavailable": "全体の差分を表示できません",
+    "fileEditNoNetChanges": "最終的な変更なし",
     "fileEditViewDiff": "変更を表示",
     "fileEditViewLargeDiff": "変更を展開",
     "fileEditUnchangedLinesHidden": "未変更の {{count}} 行を非表示",
@@ -2771,13 +2773,21 @@
       "absolutePathRequired": "このマシン上の絶対フォルダーパスを入力してください。"
     },
     "picker": {
+      "desktop": "デスクトップ",
+      "home": "ホームフォルダ",
+      "homeDirectory": "ホーム",
+      "thisPc": "PC",
+      "drives": "デバイスとドライブ",
+      "localDisk": "ローカル ディスク",
+      "drive": "ドライブ",
+      "noDrives": "ドライブが見つかりません。",
+      "suggestions": "フォルダー候補",
       "favorites": "お気に入り",
       "recent": "最近のプロジェクト",
       "pin": "{{name}} を固定",
       "unpin": "{{name}} の固定を解除",
       "description": "現在のホストのフォルダーを選び、確定して適用します。",
-      "shortcuts": "保存した場所",
-      "favoriteHint": "フォルダの星をクリックして追加します。",
+      "shortcuts": "場所",
       "loading": "フォルダーを読み込み中",
       "truncated": "500 個のフォルダーを表示しています。パスの入力を続けて絞り込んでください。",
       "hidden": "隠しフォルダー表示",

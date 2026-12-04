@@ -365,7 +365,8 @@
     "loading": {
       "connecting": "Conectando-se ao nanobot",
       "boot": "Carregando nanobot",
-      "failed": "Não foi possível carregar esta tela. Volte ou recarregue a página para tentar novamente."
+      "failed": "Não foi possível carregar esta página.",
+      "reloadPage": "Recarregar página"
     },
     "error": {
       "title": "Não foi possível conectar-se com o nanobot",
@@ -1150,7 +1151,7 @@
       "finishingConnection": "Finalizando conexão",
       "activatingTools": "Ativando ferramentas",
       "connected": "Conectado.",
-      "connectionFailed": "Falha na conexão.",
+      "connectionFailed": "Falha na conexão",
       "connectionCancelled": "Conexão cancelada.",
       "reloadFailed": "Login concluído, mas o nanobot não conseguiu conectar as ferramentas. Tente reiniciar o nanobot.",
       "oauthFailed": "Não foi possível conectar. Tente fazer login novamente.",
@@ -1176,6 +1177,7 @@
       "selectedCount": "{{count}} ativadas",
       "noMatchingTools": "Nenhuma ferramenta encontrada",
       "applyChanges": "Salvar alterações",
+      "requestTimeout": "O tempo da solicitação se esgotou",
       "connectionDetails": "Detalhes da conexão",
       "credentials": "Credenciais",
       "none": "Nenhuma",
@@ -1907,9 +1909,7 @@
       "running": "Em andamento",
       "queued": "Na fila",
       "recovery": "Precisa de atenção",
-      "updated": "Nova resposta",
-      "viewed": "Vista recentemente",
-      "recent": "Atividade recente"
+      "updated": "Nova resposta"
     },
     "activity": {
       "waiting": "Aguardando",
@@ -1924,6 +1924,7 @@
     "pin": "Fixar",
     "unpin": "Desafixar",
     "rename": "Renomear",
+    "doubleClickRename": "Clique duas vezes para renomear",
     "renamePlaceholder": "Nome do tópico",
     "renameProjectTitle": "Renomear projeto",
     "renameProjectDescription": "Altere apenas o nome do projeto na barra lateral WebUI.",
@@ -1995,7 +1996,6 @@
         "cancelled": "Cancelada",
         "interrupted": "Interrompida"
       },
-      "interruptedHelp": "O servidor reiniciou antes de concluir esta tarefa. Ela não foi executada novamente automaticamente.",
       "workTitle": "Subtarefas",
       "progress": "{{completed}} de {{total}} concluídas",
       "running": "Em andamento: {{count}}",
@@ -2096,7 +2096,7 @@
       "newChat": "Iniciar um novo tópico",
       "toggleTheme": "Alternar tema pelo cabeçalho",
       "settings": "Abrir configurações",
-      "sessionInfo": "Detalhes da sessão"
+      "sessionInfo": "Automações desta conversa"
     },
     "sessionInfo": {
       "automations": "Automações",
@@ -2560,6 +2560,8 @@
     "expandUserMessage": "Mostrar mais",
     "collapseUserMessage": "Mostrar menos",
     "turnLatencyTitle": "Tempo de resposta (ponta a ponta)",
+    "fileEditDiffUnavailable": "Diferença combinada indisponível",
+    "fileEditNoNetChanges": "Sem alterações líquidas",
     "fileEditViewDiff": "Ver alterações",
     "fileEditViewLargeDiff": "Expandir alterações",
     "fileEditUnchangedLinesHidden": "{{count}} linhas inalteradas ocultas",
@@ -2771,13 +2773,21 @@
       "absolutePathRequired": "Informe um caminho absoluto de pasta nesta máquina."
     },
     "picker": {
+      "desktop": "Área de trabalho",
+      "home": "Pasta pessoal",
+      "homeDirectory": "Pasta pessoal",
+      "thisPc": "Este computador",
+      "drives": "Dispositivos e unidades",
+      "localDisk": "Disco local",
+      "drive": "Unidade",
+      "noDrives": "Nenhuma unidade encontrada.",
+      "suggestions": "Pastas sugeridas",
       "favorites": "Favoritos",
       "recent": "Projetos recentes",
       "pin": "Fixar {{name}}",
       "unpin": "Desafixar {{name}}",
       "description": "Escolha uma pasta neste host e confirme para aplicar.",
-      "shortcuts": "Locais salvos",
-      "favoriteHint": "Clique na estrela de uma pasta para adicioná-la aqui.",
+      "shortcuts": "Locais",
       "loading": "Carregando pastas",
       "truncated": "Exibindo 500 pastas. Continue digitando o caminho para reduzir a lista.",
       "hidden": "Mostrar ocultos",

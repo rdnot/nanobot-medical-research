@@ -5,13 +5,13 @@ import {
   ArrowLeft,
   Check,
   Columns2,
+  ComposeIcon,
   ListChecks,
   MoreHorizontal,
   PanelsTopLeft,
   Pencil,
   Pin,
   PinOff,
-  Plus,
   Search,
   Trash2,
   Ungroup,
@@ -21,7 +21,6 @@ import { useTranslation } from "react-i18next";
 
 import { OverviewRowsSkeleton } from "@/components/StartupConversation";
 import { SkeletonStatus } from "@/components/settings/shared/SkeletonStatus";
-import type { SidebarDeleteItem } from "@/components/ChatList";
 import { preloadThreadShellOnIntent } from "@/components/thread/lazy-thread-shell";
 import { SidebarTopicRename } from "@/components/SidebarTopicRename";
 import {
@@ -49,9 +48,10 @@ import {
   type SessionIntelligenceSnapshot,
 } from "@/lib/session-intelligence";
 import { deriveTitle } from "@/lib/format";
-import type { ChatSummary } from "@/lib/types";
+import type { ChatSummary, SessionDeleteItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import "@/components/conversation-placeholders.css";
+import { useArchiveRowMotion } from "./useArchiveRowMotion";
 import "./session-zen.css";
 
 export type MissionControlTab = "open" | "done";
@@ -78,7 +78,7 @@ export interface MissionControlViewProps {
   onNewChatInProject: (projectPath: string, projectName: string) => void;
   onTogglePin: (key: string) => void;
   onArchiveMany: (keys: string[], archive: boolean) => void;
-  onRequestDeleteMany: (items: SidebarDeleteItem[]) => void;
+  onRequestDeleteMany: (items: SessionDeleteItem[]) => void;
   onRequestRename: (key: string, title: string) => Promise<void>;
   onRequestRenameProject: (projectKey: string, label: string) => void;
   onRequestRenameTab?: (tabKey: string, label: string) => void;
@@ -126,14 +126,13 @@ export function MissionControlView({
   const groupFeedbackTimersRef = useRef<number[]>([]);
   const [doneFilter, setDoneFilter] = useState("");
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
-  const [completingKeys, setCompletingKeys] = useState<Set<string>>(() => new Set());
   const [scrolled, setScrolled] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const completionTimersRef = useRef<number[]>([]);
-
-  useEffect(() => () => {
-    for (const id of completionTimersRef.current) window.clearTimeout(id);
-  }, []);
+  const captureArchiveRows = useArchiveRowMotion(containerRef);
+  const archiveRows = useCallback((keys: string[]) => {
+    captureArchiveRows(keys);
+    onArchiveMany(keys, true);
+  }, [captureArchiveRows, onArchiveMany]);
 
   useEffect(() => {
     setTab(initialTab);
@@ -259,20 +258,10 @@ export function MissionControlView({
     latest.current = { byKey: intelligence.byKey, selectedKeys, selection };
   }, [intelligence.byKey, selectedKeys, selection]);
 
-  const completeSessionWithRitual = useCallback((key: string) => {
+  const archiveSession = useCallback((key: string) => {
     const item = latest.current.byKey.get(key);
-    if (!item || !canArchiveSession(item) || completingKeys.has(key)) return;
-    setCompletingKeys((current) => new Set(current).add(key));
-    onArchiveMany([key], true);
-    const timer = window.setTimeout(() => {
-      setCompletingKeys((current) => {
-        const next = new Set(current);
-        next.delete(key);
-        return next;
-      });
-    }, 180);
-    completionTimersRef.current.push(timer);
-  }, [completingKeys, onArchiveMany]);
+    if (item && canArchiveSession(item)) archiveRows([key]);
+  }, [archiveRows]);
 
   useEffect(() => {
     if (tab !== "open" || renamingKey !== null) return;
@@ -306,13 +295,13 @@ export function MissionControlView({
         const item = latest.current.byKey.get(key);
         if (!item || !canArchiveSession(item)) return;
         (rows[index + 1] ?? rows[index - 1])?.focus();
-        completeSessionWithRitual(key);
+        archiveSession(key);
       }
       event.preventDefault();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [completeSessionWithRitual, hasSelection, renamingKey, tab]);
+  }, [archiveSession, hasSelection, renamingKey, tab]);
 
   const projectTabs = useMemo(
     () => intelligence.projects.filter((group) => {
@@ -360,7 +349,7 @@ export function MissionControlView({
         return [item];
       });
       if (!items.length) return;
-      if (action === "archive") onArchiveMany(items.map((item) => item.session.key), true);
+      if (action === "archive") archiveRows(items.map((item) => item.session.key));
       else onRequestDeleteMany(items.map((item) => ({ key: item.session.key, label: item.title })));
       setSelection(new Map());
     } finally {
@@ -502,7 +491,6 @@ export function MissionControlView({
       items={items}
       showProject={showProject}
       locale={i18n.resolvedLanguage}
-      completingKeys={completingKeys}
       renamingKey={renamingKey}
       onBeginRename={beginInlineRename}
       onCommitRename={onRequestRename}
@@ -511,7 +499,7 @@ export function MissionControlView({
       onToggleSelect={toggleSelectKey}
       onSelectSession={onSelectSession}
       onTogglePin={onTogglePin}
-      onCompleteSession={completeSessionWithRitual}
+      onCompleteSession={archiveSession}
       onRequestDeleteMany={onRequestDeleteMany}
       onCreateTab={onCreateTab ? createTabWithFeedback : undefined}
       joinableGroups={joinableGroups}
@@ -750,7 +738,7 @@ export function MissionControlView({
                   onClick={handleEmptyNewChat}
                   className="inline-flex h-8 items-center gap-1.5 rounded-full bg-foreground/[0.06] px-3.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-foreground/[0.1]"
                 >
-                  <Plus className="h-3.5 w-3.5" aria-hidden />
+                  <ComposeIcon className="h-3.5 w-3.5" aria-hidden />
                   <span>
                     {selectedProject && !selectedProject.project.isGeneral
                       ? t("chat.newInProject", { project: selectedProject.project.name })
@@ -1161,7 +1149,7 @@ function ProjectSection({
             }}
             className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground/70 hover:bg-foreground/[0.05] hover:text-foreground"
           >
-            <Plus className="h-3.5 w-3.5" aria-hidden />
+            <ComposeIcon className="h-3.5 w-3.5" aria-hidden />
           </button>
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
@@ -1209,14 +1197,13 @@ function ProjectSection({
 }
 
 function SessionRows({
-  items, showProject, locale, completingKeys, renamingKey, onBeginRename, onCommitRename, onCancelRename,
+  items, showProject, locale, renamingKey, onBeginRename, onCommitRename, onCancelRename,
   selectedKeys, onToggleSelect, onSelectSession, onTogglePin, onCompleteSession, onRequestDeleteMany,
   onCreateTab, joinableGroups, onAttachPaneToTab, onDetachPaneFromTab, recentlyGroupedKeys,
 }: {
   items: EnrichedSession[];
   showProject: boolean;
   locale?: string;
-  completingKeys: ReadonlySet<string>;
   renamingKey: string | null;
   onBeginRename: (item: EnrichedSession) => void;
   onCommitRename: (key: string, title: string) => Promise<void>;
@@ -1226,7 +1213,7 @@ function SessionRows({
   onSelectSession: (key: string) => void;
   onTogglePin: (key: string) => void;
   onCompleteSession: (key: string) => void;
-  onRequestDeleteMany: (items: SidebarDeleteItem[]) => void;
+  onRequestDeleteMany: (items: SessionDeleteItem[]) => void;
   onCreateTab?: (paneKey: string) => void;
   joinableGroups: DecoupledWorkbenchGroup[];
   onAttachPaneToTab?: (tabKey: string, paneKey: string) => void;
@@ -1238,7 +1225,6 @@ function SessionRows({
       <ul>
         {items.map((item) => {
           const isRenaming = renamingKey === item.session.key;
-          const completing = completingKeys.has(item.session.key);
           const canArchive = canArchiveSession(item);
           const isLive = item.attention === "running" || item.attention === "recovery";
           const isSelected = selectedKeys.has(item.session.key);
@@ -1274,13 +1260,12 @@ function SessionRows({
           );
 
           return (
-            <li key={item.session.key}>
+            <li key={item.session.key} data-archive-row={item.session.key}>
               <div
                 className={cn(
                   "group relative -mx-3 flex h-11 items-center gap-3 rounded-xl px-3 transition-all duration-150 hover:bg-foreground/[0.032] dark:hover:bg-white/[0.035]",
                   isSelected && "bg-foreground/[0.038]",
                   isRecentlyGrouped && "zen-row-grouped",
-                  completing && "zen-completing",
                 )}
               >
                 {/* Left slot: 16px box aligns SessionStatusDot and selection circle on the exact same optical axis */}

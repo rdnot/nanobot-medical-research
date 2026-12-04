@@ -106,7 +106,7 @@ export function FileReferenceChip({
                   : "text-muted-foreground",
                 interactive && [
                   "cursor-pointer rounded-compact",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/45",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--content-link)]",
                 ],
               )}
             >
@@ -114,7 +114,7 @@ export function FileReferenceChip({
               <Text
                 data-sheen-text={active ? displayText : undefined}
                 className={cn(
-                  "min-w-0 max-w-full",
+                  "min-w-0 max-w-full select-text",
                   !inlineCode && !truncateFromStart && "[overflow-wrap:anywhere] sm:truncate",
                   inlineCode && "markdown-inline-code whitespace-break-spaces font-mono text-inherit [overflow-wrap:anywhere]",
                   active && !truncateFromStart && "streaming-text-sheen file-reference-sheen",

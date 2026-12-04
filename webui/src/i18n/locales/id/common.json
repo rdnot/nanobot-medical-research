@@ -365,7 +365,8 @@
     "loading": {
       "connecting": "Menghubungkan ke nanobot",
       "boot": "Memuat nanobot",
-      "failed": "Tampilan ini tidak dapat dimuat. Kembali atau muat ulang halaman untuk mencoba lagi."
+      "failed": "Halaman ini tidak dapat dimuat.",
+      "reloadPage": "Muat ulang halaman"
     },
     "error": {
       "title": "Tidak dapat menjangkau nanobot",
@@ -1361,7 +1362,7 @@
       "finishingConnection": "Menyelesaikan koneksi",
       "activatingTools": "Mengaktifkan alat",
       "connected": "Terhubung.",
-      "connectionFailed": "Koneksi gagal.",
+      "connectionFailed": "Koneksi gagal",
       "connectionCancelled": "Koneksi dibatalkan.",
       "reloadFailed": "Anda sudah masuk, tetapi nanobot tidak dapat menghubungkan alat. Coba mulai ulang nanobot.",
       "oauthFailed": "Tidak dapat terhubung. Coba masuk lagi.",
@@ -1387,6 +1388,7 @@
       "selectedCount": "{{count}} aktif",
       "noMatchingTools": "Tidak ada alat yang cocok",
       "applyChanges": "Simpan perubahan",
+      "requestTimeout": "Waktu permintaan habis",
       "connectionDetails": "Detail koneksi",
       "credentials": "Kredensial",
       "none": "Tidak ada",
@@ -1907,9 +1909,7 @@
       "running": "Sedang berjalan",
       "queued": "Dalam antrean",
       "recovery": "Perlu perhatian",
-      "updated": "Balasan baru",
-      "viewed": "Baru dilihat",
-      "recent": "Baru-baru ini aktif"
+      "updated": "Balasan baru"
     },
     "activity": {
       "waiting": "Menunggu",
@@ -1924,6 +1924,7 @@
     "pin": "Sematkan",
     "unpin": "Lepas sematan",
     "rename": "Ganti nama",
+    "doubleClickRename": "Klik dua kali untuk mengganti nama",
     "renamePlaceholder": "Nama topik",
     "renameProjectTitle": "Ubah nama proyek",
     "renameProjectDescription": "Ubah hanya nama proyek di sidebar WebUI.",
@@ -1995,7 +1996,6 @@
         "cancelled": "Dibatalkan",
         "interrupted": "Terputus"
       },
-      "interruptedHelp": "Server dimulai ulang sebelum tugas ini selesai. Tugas tidak dijalankan ulang secara otomatis.",
       "workTitle": "Subtugas",
       "progress": "{{completed}} dari {{total}} selesai",
       "running": "Berjalan: {{count}}",
@@ -2096,7 +2096,7 @@
       "newChat": "Mulai topik baru",
       "toggleTheme": "Alihkan tema dari header",
       "settings": "Buka pengaturan",
-      "sessionInfo": "Detail sesi"
+      "sessionInfo": "Otomasi untuk percakapan ini"
     },
     "sessionInfo": {
       "automations": "Otomasi",
@@ -2354,6 +2354,8 @@
     "expandUserMessage": "Tampilkan lebih banyak",
     "collapseUserMessage": "Tampilkan lebih sedikit",
     "turnLatencyTitle": "Waktu respons (ujung ke ujung)",
+    "fileEditDiffUnavailable": "Perbandingan gabungan tidak tersedia",
+    "fileEditNoNetChanges": "Tidak ada perubahan bersih",
     "fileEditViewDiff": "Lihat perubahan",
     "fileEditViewLargeDiff": "Perluas perubahan",
     "fileEditUnchangedLinesHidden": "{{count}} baris tidak berubah disembunyikan",
@@ -2771,13 +2773,21 @@
       "absolutePathRequired": "Masukkan path folder absolut di mesin ini."
     },
     "picker": {
+      "desktop": "Desktop",
+      "home": "Folder beranda",
+      "homeDirectory": "Beranda",
+      "thisPc": "PC ini",
+      "drives": "Perangkat dan drive",
+      "localDisk": "Disk lokal",
+      "drive": "Drive",
+      "noDrives": "Tidak ada drive yang ditemukan.",
+      "suggestions": "Saran folder",
       "favorites": "Favorit",
       "recent": "Proyek terbaru",
       "pin": "Sematkan {{name}}",
       "unpin": "Lepas {{name}}",
       "description": "Pilih folder di host ini, lalu konfirmasi untuk menerapkan.",
-      "shortcuts": "Lokasi tersimpan",
-      "favoriteHint": "Klik bintang di samping folder untuk menambahkannya di sini.",
+      "shortcuts": "Lokasi",
       "loading": "Memuat folder",
       "truncated": "Menampilkan 500 folder. Lanjutkan mengetik jalur untuk mempersempit daftar.",
       "hidden": "Tampilkan tersembunyi",
