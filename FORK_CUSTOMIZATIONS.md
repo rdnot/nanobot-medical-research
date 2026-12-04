@@ -13,7 +13,7 @@ is marked `# UPSTREAM` where that helps during merges.
 - `scrapling` – `main` plus a stealth-browser fetch tier. Differs in `web.py`,
   `tests/tools/test_web_fetch_scrapling.py`, `pyproject.toml` (`scrapling[fetchers]`), and `Dockerfile`.
 
-## Customizations (verified December 2, 2026 — upstream `52f876052`, merge main `81418251b`)
+## Customizations (verified December 4, 2026 — upstream `5ff8b02d7`, merge main `09abba496`)
 
 ### `nanobot/agent/tools/web.py`
 - `WebFetchConfig.use_jina_reader` defaults to `False` — upstream moved the class to
@@ -54,7 +54,8 @@ is marked `# UPSTREAM` where that helps during merges.
 
 ### `nanobot/agent/loop.py`
 - `_ForkProgressHook(AgentProgressHook)`: injects one hidden force-final notice when
-  `iteration >= max_iterations - 2`; records every tool call in `all_tool_calls_log`.
+  `iteration >= max_tool_iterations - 2` (read from upstream's live `settings_store.current`
+  snapshot each turn); records every tool call in `all_tool_calls_log`.
   Forwards upstream's `workspace=` (per-tool workspace tracking) to `AgentProgressHook`.
 - `AgentLoop._build_tools_summary()`; summary published in `_prepare_outbound` for
   `TurnKind.USER` turns only, ahead of upstream's structured turn-failure / background /
@@ -63,6 +64,7 @@ is marked `# UPSTREAM` where that helps during merges.
 - `self.max_tokens = settings.max_tokens` (upstream injects `settings: AgentDefaults`, i.e.
   `agents.defaults.max_tokens`) is forwarded to `ToolContext.max_output_tokens` for the write/edit
   size limits.
+- `_build_tools_summary` renders `apply_patch` per edit (`path action: old_text|new_text`).
 - `_build_tools_summary` puts search queries, URLs and file paths in inline code (backticks
   inside a value are replaced) so the WebUI never auto-links a URL into a text-less link.
 - The `/c` command turn is not persisted, same as `/new`: upstream now gates persistence on
@@ -97,9 +99,12 @@ is marked `# UPSTREAM` where that helps during merges.
 ### `nanobot/agent/tools/filesystem.py`
 - `ReadFileTool`: `_MAX_CHARS` 768,000, `_DEFAULT_LIMIT` 8,000, `_MAX_PDF_PAGES` 120
   (`_READ_FILE_MAX_PDF_PAGES`), longer description.
-- `WriteFileTool` / `EditFileTool`: `max_tokens` constructor argument, `set_max_tokens()`,
-  `create()` override reading `ctx.max_output_tokens`; limits `maxTokens × 3 − 1500` for
-  write and half of that for `edit_file.new_text`. Tools never load the config file.
+- `WriteFileTool`: fork-owned `max_tokens` keyword (every other `_FsTool` parameter is
+  forwarded via `*args/**kwargs`, so new upstream params such as `shared_skills` keep working),
+  `set_max_tokens()`, `create()` override reading `ctx.max_output_tokens`; limit
+  `maxTokens × 3 − 1500`; the oversize hint points at `apply_patch`. Tools never load the
+  config file. Upstream retired `edit_file` (Dec 2026) in favor of `apply_patch`; the fork
+  accepted that and no longer carries an `EditFileTool` limit (`apply_patch` stays upstream).
 
 ### `nanobot/agent/tools/shell.py`
 - Upstream's #6228 rewrite (max_runtime/idle limits, `ExecToolConfig` default 3600 s)
