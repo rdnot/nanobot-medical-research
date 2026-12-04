@@ -99,3 +99,19 @@ def test_read_file_schema_matches_pdf_page_limit():
     pages_desc = schema["properties"]["pages"]["description"]
     assert f"max {_READ_FILE_MAX_PDF_PAGES} pages" in pages_desc
     assert "minimum 200" not in schema["properties"]["limit"]["description"]
+
+
+def test_write_file_forwards_every_upstream_fs_param(tmp_path):
+    """FORK: WriteFileTool only owns ``max_tokens``; every upstream ``_FsTool``
+    parameter (e.g. ``shared_skills``) must reach the base class, otherwise
+    ``WriteFileTool.create`` raises and write_file silently disappears."""
+    import inspect
+
+    from nanobot.agent.tools.filesystem import _FsTool
+
+    upstream = [n for n in inspect.signature(_FsTool.__init__).parameters if n != "self"]
+    assert "shared_skills" in upstream
+    ctx = ToolContext(config=ToolsConfig(), workspace=str(tmp_path), max_output_tokens=3000)
+    tool = WriteFileTool.create(ctx)
+    assert isinstance(tool, WriteFileTool)
+    assert tool._max_content_chars == _max_content_chars_for_tokens(3000)

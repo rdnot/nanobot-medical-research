@@ -632,30 +632,10 @@ class WriteFileTool(_WritableFsTool):
         """FORK: derive the write size limit from the model output budget."""
         self._max_content_chars = _max_content_chars_for_tokens(max_tokens)
 
-    def __init__(
-        self,
-        workspace: Path | None = None,
-        allowed_dir: Path | None = None,
-        extra_allowed_dirs: list[Path] | None = None,
-        extra_read_allowed_dirs: list[Path] | None = None,
-        extra_write_allowed_dirs: list[Path] | None = None,
-        extra_write_allowed_files: list[Path] | None = None,
-        max_tokens: int | None = None,
-        file_states: FileStates | None = None,
-        restrict_to_workspace: bool | None = None,
-        sandbox_restricts_workspace: bool = False,
-        extra_read_allowed_files: list[Path] | None = None,
-    ):
-        super().__init__(
-            workspace, allowed_dir, extra_allowed_dirs,
-            extra_read_allowed_dirs=extra_read_allowed_dirs,
-            extra_write_allowed_dirs=extra_write_allowed_dirs,
-            extra_write_allowed_files=extra_write_allowed_files,
-            file_states=file_states,
-            restrict_to_workspace=restrict_to_workspace,
-            sandbox_restricts_workspace=sandbox_restricts_workspace,
-            extra_read_allowed_files=extra_read_allowed_files,
-        )
+    def __init__(self, *args: Any, max_tokens: int | None = None, **kwargs: Any):
+        # FORK: forward every upstream _FsTool param untouched (upstream keeps adding
+        # them, e.g. shared_skills); only max_tokens is fork-owned.
+        super().__init__(*args, **kwargs)
 
         self.set_max_tokens(max_tokens or _DEFAULT_MAX_TOKENS)
 
