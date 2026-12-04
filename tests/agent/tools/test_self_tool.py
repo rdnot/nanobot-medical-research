@@ -335,7 +335,8 @@ class TestRuntimeSettingsAndScratchpad:
         tool = _make_tool()
         result = await tool.execute(action="set", key="max_tool_result_chars", value="big")
         assert "Error" in result
-        assert tool._runtime_control.snapshot().max_tool_result_chars == 16000
+        # FORK: compare with the configured default (fork 400_000, upstream 16_000)
+        assert tool._runtime_control.snapshot().max_tool_result_chars == AgentDefaults().max_tool_result_chars
 
 
 class TestProtectedRuntimeState:

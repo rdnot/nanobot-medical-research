@@ -4919,7 +4919,7 @@ async def test_settings_api_returns_safe_subset_and_updates_whitelist(
         assert search_updated.status_code == 200
         search_body = search_updated.json()
         assert search_body["requires_restart"] is True
-        assert search_body["restart_required_sections"] == ["runtime"]  # FORK: use_jina_reader already False, no web restart
+        assert search_body["restart_required_sections"] == ["browser", "runtime"]
         assert search_body["web_search"]["provider"] == "searxng"
         assert search_body["web_search"]["api_key_hint"] is None
         assert search_body["web_search"]["base_url"] == "https://search.example.com"
@@ -4937,7 +4937,7 @@ async def test_settings_api_returns_safe_subset_and_updates_whitelist(
         assert network_safety_updated.status_code == 200
         network_safety_body = network_safety_updated.json()
         assert network_safety_body["requires_restart"] is True
-        assert network_safety_body["restart_required_sections"] == ["runtime"]  # FORK: use_jina_reader already False, no web restart
+        assert network_safety_body["restart_required_sections"] == ["browser", "runtime"]
         assert network_safety_body["advanced"]["webui_allow_local_service_access"] is False
         assert network_safety_body["advanced"]["webui_default_access_mode"] == "full"
         assert network_safety_body["advanced"]["private_service_protection_enabled"] is True
@@ -4957,7 +4957,7 @@ async def test_settings_api_returns_safe_subset_and_updates_whitelist(
         assert image_updated.status_code == 200
         image_body = image_updated.json()
         assert image_body["requires_restart"] is True
-        assert image_body["restart_required_sections"] == ["runtime"]  # FORK: upstream removed "image" section; use_jina_reader already False, no browser restart
+        assert image_body["restart_required_sections"] == ["browser", "runtime"]
         assert image_body["image_generation"]["enabled"] is True
         assert image_body["image_generation"]["model"] == "openai/gpt-image-1"
         assert image_body["image_generation"]["default_aspect_ratio"] == "16:9"
@@ -4975,9 +4975,7 @@ async def test_settings_api_returns_safe_subset_and_updates_whitelist(
         )
         assert image_provider_updated.status_code == 200
         assert image_provider_updated.json()["requires_restart"] is True
-        assert image_provider_updated.json()["restart_required_sections"] == [
-            "runtime",
-        ]  # FORK: upstream removed "image" section; use_jina_reader already False, no browser restart
+        assert image_provider_updated.json()["restart_required_sections"] == ["browser", "runtime"]
         assert "sk-or-next" not in image_provider_updated.text
         assert image_reload.await_count == 2
 
