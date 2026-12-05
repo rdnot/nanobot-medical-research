@@ -103,14 +103,21 @@ def test_read_file_schema_matches_pdf_page_limit():
 
 def test_write_file_forwards_every_upstream_fs_param(tmp_path):
     """FORK: WriteFileTool only owns ``max_tokens``; every upstream ``_FsTool``
-    parameter (e.g. ``shared_skills``) must reach the base class, otherwise
-    ``WriteFileTool.create`` raises and write_file silently disappears."""
+    parameter must reach the base class, otherwise ``WriteFileTool.create``
+    raises and write_file silently disappears. Name-agnostic: upstream adds and
+    removes ``_FsTool`` params (``shared_skills`` came and went)."""
     import inspect
 
     from nanobot.agent.tools.filesystem import _FsTool
 
-    upstream = [n for n in inspect.signature(_FsTool.__init__).parameters if n != "self"]
-    assert "shared_skills" in upstream
+    base = inspect.signature(_FsTool.__init__).parameters
+    upstream = [n for n in base if n != "self"]
+    assert "workspace" in upstream
+    kinds = {p.kind for p in inspect.signature(WriteFileTool.__init__).parameters.values()}
+    assert inspect.Parameter.VAR_POSITIONAL in kinds
+    assert inspect.Parameter.VAR_KEYWORD in kinds
+    kwargs = {n: base[n].default for n in upstream if n != "workspace"}
+    WriteFileTool(workspace=tmp_path, **kwargs)  # every upstream param is accepted
     ctx = ToolContext(config=ToolsConfig(), workspace=str(tmp_path), max_output_tokens=3000)
     tool = WriteFileTool.create(ctx)
     assert isinstance(tool, WriteFileTool)
