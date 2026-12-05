@@ -16,7 +16,6 @@ import { WorkspaceTopBar } from "@/components/session/WorkspaceTopBar";
 import { RemoteInstances } from "@/components/remote/RemoteInstances";
 import { useRemoteConnections } from "@/components/remote/remote-context";
 import { LazyRemoteConnectionsPage } from "@/components/remote/LazyRemoteConnectionsPage";
-import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { matchSidebarShortcut } from "@/lib/sidebar-shortcuts";
 import { invalidateToolsCatalog } from "@/lib/tools-catalog-cache";
 import type { SettingsSectionKey } from "@/components/settings/SettingsView";
@@ -56,7 +55,7 @@ import {
   workbenchTabForPane,
   type WorkbenchState,
 } from "@/components/workbench/workbench-model";
-import { ToastProvider, useToast, type ToastNotice } from "@/components/ui/toast";
+import { ToastProvider, useToast, type ToastController, type ToastNotice } from "@/components/ui/toast";
 import { AutomationDeleteToastDetails } from "@/components/AutomationDeleteToastDetails";
 
 import { useLocalGateway } from "@/hooks/useLocalGateway";
@@ -116,9 +115,14 @@ const SettingsView = lazy(async () => {
   const module = await loadSettingsView();
   return { default: module.SettingsView };
 });
+const loadMissionControlView = () => import("@/components/session/MissionControlView");
 const MissionControlView = lazy(async () => {
-  const module = await import("@/components/session/MissionControlView");
+  const module = await loadMissionControlView();
   return { default: module.MissionControlView };
+});
+const LanguageSwitcher = lazy(async () => {
+  const module = await import("@/components/LanguageSwitcher");
+  return { default: module.LanguageSwitcher };
 });
 const SessionSearchDialog = lazy(async () => {
   const module = await import("@/components/SessionSearchDialog");
@@ -168,7 +172,9 @@ function AuthForm({ onSecret }: {
   return (
     <main className="flex h-full w-full flex-col overflow-y-auto bg-background">
       <div className="mx-5 mt-3.5 flex shrink-0 items-center gap-2 self-end sm:mx-8">
-        <LanguageSwitcher className="h-8 min-w-0 gap-2 px-3 text-xs" />
+        <Suspense fallback={null}>
+          <LanguageSwitcher className="h-8 min-w-0 gap-2 px-3 text-xs" />
+        </Suspense>
         <Dialog>
           <HoverHint content={helpTitle} side="bottom" align="end">
             <DialogTrigger asChild>
@@ -211,7 +217,7 @@ function AuthForm({ onSecret }: {
       <div className="flex flex-1 shrink-0 items-center justify-center px-4 pb-14 pt-6 sm:px-6 sm:pb-20">
         <section
           aria-labelledby="webui-auth-title"
-          className="w-full max-w-[27rem] rounded-modal border border-border/70 bg-muted/55 px-6 pb-6 pt-12 [background-image:radial-gradient(ellipse_at_50%_0%,hsl(var(--usage-token)/0.18),transparent_66%)] sm:px-12 sm:pb-8 sm:pt-14"
+          className="w-full max-w-[27rem] rounded-modal border border-border/70 bg-muted/55 px-6 pb-6 pt-12 sm:px-12 sm:pb-8 sm:pt-14"
         >
           <div className="text-center">
             <div className="mx-auto mb-7 grid h-24 w-24 place-items-center rounded-full bg-gradient-to-b from-card to-card/35 shadow-[0_16px_28px_hsl(var(--foreground)/0.10)] dark:shadow-[0_16px_28px_rgba(0,0,0,0.28)]">
@@ -322,7 +328,14 @@ function normalizeWorkspaceScope(scope: WorkspaceScopePayload): WorkspaceScopePa
 
 function prefetchChat() {
   const route = readShellRoute();
-  if (route.view === "chat" && !route.landing) preloadThreadShell();
+  if (route.view === "chat" && !route.landing) {
+    preloadThreadShell();
+    if (route.activeKey) {
+      void import("@/components/MarkdownTextRenderer");
+    }
+  } else if (route.view === "overview" || route.landing) {
+    void loadMissionControlView();
+  }
 }
 
 export default function App() {
@@ -410,7 +423,11 @@ function Shell({
   remoteConnectionsRef.current = remoteConnections;
   const { client, getToken } = useClient();
   useReconnectRuns(client, getToken);
-  const [includeArchived, setIncludeArchived] = useState(false);
+  const initialRouteRef = useRef<ShellRoute | null>(null);
+  if (!initialRouteRef.current) initialRouteRef.current = readShellRoute();
+  const [includeArchived, setIncludeArchived] = useState(
+    () => initialRouteRef.current!.view === "overview",
+  );
   const {
     sessions,
     loading,
@@ -434,8 +451,6 @@ function Shell({
     rename: saveSessionTitle,
   } =
     useSidebarState(sessions, catalogLoaded);
-  const initialRouteRef = useRef<ShellRoute | null>(null);
-  if (!initialRouteRef.current) initialRouteRef.current = readShellRoute();
   const [activeKey, setActiveKey] = useState<string | null>(
     initialRouteRef.current.activeKey,
   );
@@ -1232,9 +1247,11 @@ function Shell({
       ? current.pinned_keys.filter(pin => pin !== key) : [...current.pinned_keys, key] }));
   }, [updateSidebarState]);
 
-  const renameIntents = useRef(new Map<string, symbol>());
+  type RenameIntent = { notice?: ToastController };
+  const renameIntents = useRef(new Map<string, RenameIntent>());
   const onRequestRename = useCallback(async (key: string, title: string) => {
-    const intent = Symbol();
+    renameIntents.current.get(key)?.notice?.dismiss();
+    const intent: RenameIntent = {};
     renameIntents.current.set(key, intent);
     const isLatest = () => renameIntents.current.get(key) === intent;
     const release = () => { if (isLatest()) renameIntents.current.delete(key); };
@@ -1243,10 +1260,10 @@ function Shell({
       release();
     } catch {
       if (!isLatest()) return;
-      showToast({
+      intent.notice = showToast({
         tone: "error", message: t("chat.renameFailed"), detail: title,
         action: { label: t("common.retry"), run: () => { if (isLatest()) void onRequestRename(key, title); } },
-        onExpire: release,
+        secondaryAction: { label: t("common.dismiss"), run: release },
       });
     }
   }, [saveSessionTitle, showToast, t]);
