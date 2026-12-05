@@ -13,7 +13,7 @@ is marked `# UPSTREAM` where that helps during merges.
 - `scrapling` – `main` plus a stealth-browser fetch tier. Differs in `web.py`,
   `tests/tools/test_web_fetch_scrapling.py`, `pyproject.toml` (`scrapling[fetchers]`), and `Dockerfile`.
 
-## Customizations (verified December 4, 2026 — upstream `5ff8b02d7`, merge main `09abba496`)
+## Customizations (verified December 5, 2026 — upstream `9b5c6ec04`, merge main `efc56fc79`)
 
 ### `nanobot/agent/tools/web.py`
 - `WebFetchConfig.use_jina_reader` defaults to `False` — upstream moved the class to
@@ -100,7 +100,7 @@ is marked `# UPSTREAM` where that helps during merges.
 - `ReadFileTool`: `_MAX_CHARS` 768,000, `_DEFAULT_LIMIT` 8,000, `_MAX_PDF_PAGES` 120
   (`_READ_FILE_MAX_PDF_PAGES`), longer description.
 - `WriteFileTool`: fork-owned `max_tokens` keyword (every other `_FsTool` parameter is
-  forwarded via `*args/**kwargs`, so new upstream params such as `shared_skills` keep working),
+  forwarded via `*args/**kwargs`, so upstream param additions/removals keep working),
   `set_max_tokens()`, `create()` override reading `ctx.max_output_tokens`; limit
   `maxTokens × 3 − 1500`; the oversize hint points at `apply_patch`. Tools never load the
   config file. Upstream retired `edit_file` (Dec 2026) in favor of `apply_patch`; the fork
