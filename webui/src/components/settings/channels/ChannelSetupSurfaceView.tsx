@@ -65,7 +65,7 @@ export function ChannelSetupSurfaceView({
   // Keep feedback's footprint so blur-save updates cannot move the close target mid-click.
   const lastNotice = useRef(notice);
   if (notice) lastNotice.current = notice;
-  const hasAdvanced = advancedFields.length > 0 || savedSecretFields.length > 0 || availablePresets.length > 0;
+  const hasAdvanced = advancedFields.length > 0 || savedSecretFields.length > 0;
   const advancedFormProps = {
     fields: advancedFields,
     values: fieldValues,
@@ -94,9 +94,19 @@ export function ChannelSetupSurfaceView({
           {tx("settings.channels.checkConnection", "Check connection")}
         </Button>
       ) : null}
-      <ToggleButton checked={enabled} disabled={actionPending}
-        label={tx("settings.channels.enable", "Enable")}
-        onChange={(next) => void toggleEnabled(next)} />
+      <label className={cn(
+        "inline-flex select-none items-center gap-2 text-[12.5px] font-medium",
+        actionPending ? "cursor-not-allowed text-muted-foreground" : "cursor-pointer text-foreground",
+      )}>
+        <span>
+          {enabled
+            ? tx("settings.nanobotFeatures.enabled", "Enabled")
+            : tx("settings.channels.enable", "Enable channel")}
+        </span>
+        <ToggleButton checked={enabled} disabled={actionPending}
+          label={tx("settings.channels.enable", "Enable channel")}
+          onChange={(next) => void toggleEnabled(next)} />
+      </label>
     </div>
   ) : null;
 
@@ -199,7 +209,7 @@ export function ChannelSetupSurfaceView({
                     onClick={copyCommand}
                   >
                     <Clipboard className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-                    {tx("settings.channels.copyCommand", "Copy command")}
+                    {tx("common.copyCommand", "Copy command")}
                   </Button>
                 ) : null}
               </div>
@@ -211,6 +221,16 @@ export function ChannelSetupSurfaceView({
             </>
           ) : mode === "credentials" ? (
             <>
+              {availablePresets.length ? (
+                <div className="mb-3">
+                  <ChannelProviderPresets
+                    presets={availablePresets}
+                    onApply={applyPreset}
+                    label={setup.presetLabel}
+                    disabled={actionPending}
+                  />
+                </div>
+              ) : null}
               {primaryFields.length ? (
                 <ChannelFieldGroups
                   fields={primaryFields}
@@ -233,14 +253,6 @@ export function ChannelSetupSurfaceView({
 
         {hasAdvanced ? (
           <div id={advancedPanelId} hidden={!advancedOpen} className="min-w-0 w-full space-y-3 text-[12px] leading-5 text-muted-foreground">
-            {availablePresets.length ? (
-              <ChannelProviderPresets
-                presets={availablePresets}
-                onApply={applyPreset}
-                label={setup.presetLabel}
-                disabled={actionPending}
-              />
-            ) : null}
             <div className="space-y-2">
               {savedSecretFields.filter((field) => !(fieldValues[field.key] ?? "").trim()).map((field) => (
                 <div key={field.key} className="flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-1">
@@ -277,16 +289,16 @@ export function ChannelSetupSurfaceView({
           />
         </div>
       ) : null}
-      <div
+      <p
         role="status"
         aria-live="polite"
         className={cn(
-          "rounded-control bg-muted/55 px-3 py-2.5 text-[12px] leading-5 text-muted-foreground",
+          "text-[12px] leading-5 text-muted-foreground",
           !notice && (lastNotice.current ? "invisible" : "sr-only"),
         )}
       >
         {notice ?? lastNotice.current ?? ""}
-      </div>
+      </p>
     </form>
   );
 }

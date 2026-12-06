@@ -2,15 +2,19 @@ import {
   AboutIcon,
   AdvancedIcon,
   AppearanceIcon,
+  AppsIcon,
+  AutomationsIcon,
   Bell,
   CapabilitiesIcon,
   Check,
   ChevronDown,
   ChevronLeft,
   LogOut,
+  MessageCircleMore,
   ModelsIcon,
   OverviewIcon,
   RestartIcon,
+  SkillsIcon,
   SystemIcon,
   type IconComponent,
 } from "@/icons";
@@ -47,6 +51,15 @@ const SETTINGS_NAV_ITEMS: Array<{ key: SettingsSectionKey; icon: IconComponent; 
   { key: "advanced", icon: AdvancedIcon, fallback: "Advanced" },
   { key: "about", icon: AboutIcon, fallback: "About" },
 ];
+
+const WORKSPACE_NAV_ITEMS: Array<{ key: SettingsSectionKey; icon: IconComponent; fallback: string }> = [
+  { key: "channels", icon: MessageCircleMore, fallback: "Channels" },
+  { key: "apps", icon: AppsIcon, fallback: "Apps" },
+  { key: "skills", icon: SkillsIcon, fallback: "Skills" },
+  { key: "automations", icon: AutomationsIcon, fallback: "Automations" },
+];
+
+const ALL_NAV_ITEMS = [...SETTINGS_NAV_ITEMS, ...WORKSPACE_NAV_ITEMS];
 
 export function standaloneSectionTitle(section: SettingsSectionKey): string {
   if (section === "apps") return "Apps";
@@ -92,7 +105,7 @@ export function SettingsSidebar(props: SettingsSidebarProps) {
     : t("app.system.restartAction");
   const navSection = isCapabilitySection(activeSection) ? "capabilities" : activeSection;
   const activeNavItemRef = useRef<HTMLButtonElement>(null);
-  const activeItem = SETTINGS_NAV_ITEMS.find((item) => item.key === navSection)
+  const activeItem = ALL_NAV_ITEMS.find((item) => item.key === navSection)
     ?? SETTINGS_NAV_ITEMS[0];
   const activeLabel = t(`settings.nav.${activeItem.key}`, {
     defaultValue: activeItem.fallback,
@@ -158,33 +171,51 @@ export function SettingsSidebar(props: SettingsSidebarProps) {
               </button>
             );
           })}
+          <div className="my-2 border-t border-border/35 dark:border-white/[0.06]" role="separator" />
+          {WORKSPACE_NAV_ITEMS.map(({ key, icon: Icon, fallback }) => {
+            const active = key === navSection;
+            return (
+              <button
+                ref={active ? activeNavItemRef : undefined}
+                key={key}
+                type="button"
+                aria-current={active ? "page" : undefined}
+                onClick={() => onSelectSection(key)}
+                className={cn(
+                  SIDEBAR_ROW,
+                  SIDEBAR_SELECTION_ITEM_CLASS,
+                  active
+                    ? "text-sidebar-accent-foreground"
+                    : "text-sidebar-content settings-hover hover:text-foreground",
+                )}
+              >
+                <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                <span className="truncate">
+                  {t(`settings.nav.${key}`, { defaultValue: fallback })}
+                </span>
+              </button>
+            );
+          })}
         </SidebarSelectionHighlight>
       </nav>
 
       <div className="mt-4 grid gap-1 border-t border-border/35 pt-4 dark:border-white/[0.06]">
         {onRestart ? (
-          <>
-            {restartPending ? (
-              <p id="settings-restart-status" role="status" className="sr-only">
-                {t("settings.status.savedRestartApply")}
-              </p>
-            ) : null}
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={onRestart}
-              disabled={isRestarting}
-              aria-describedby={restartPending ? "settings-restart-status" : undefined}
-              className={cn(SIDEBAR_ROW, "settings-hover",
-                restartPending && !isRestarting
-                  ? "settings-restart-pending text-orange-600 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300"
-                  : "text-sidebar-content hover:text-foreground")}
-            >
-              {isRestarting ? <LoadingRing className="h-4 w-4" />
-                : <RestartIcon className="h-4 w-4" aria-hidden />}
-              <span>{restartLabel}</span>
-            </Button>
-          </>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={onRestart}
+            disabled={isRestarting}
+            aria-describedby={restartPending ? "settings-restart-status" : undefined}
+            className={cn(SIDEBAR_ROW, "settings-hover",
+              restartPending && !isRestarting
+                ? "settings-restart-pending text-orange-600 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300"
+                : "text-sidebar-content hover:text-foreground")}
+          >
+            {isRestarting ? <LoadingRing className="h-4 w-4" />
+              : <RestartIcon className="h-4 w-4" aria-hidden />}
+            <span>{restartLabel}</span>
+          </Button>
         ) : null}
         {onLogout ? (
           <Button
@@ -210,6 +241,7 @@ function MobileSettingsNavigation({
   restartLabel,
   onSelectSection,
   onBackToChat,
+  onLogout,
   hostChromeInset,
   onRestart,
   isRestarting,
@@ -225,6 +257,7 @@ function MobileSettingsNavigation({
   const hostNavigation = useContext(HostNavigationContext);
   const [open, setOpen] = useState(false);
   const restart = () => { setOpen(false); onRestart?.(); };
+  const logout = () => { setOpen(false); onLogout?.(); };
   const restartTone = restartPending && !isRestarting
     ? "text-orange-600 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300"
     : "text-muted-foreground hover:text-foreground";
@@ -284,12 +317,38 @@ function MobileSettingsNavigation({
                 </DropdownMenuItem>
               );
             })}
-            {onRestart ? <>
-              <DropdownMenuSeparator />
+            <DropdownMenuSeparator />
+            {WORKSPACE_NAV_ITEMS.map(({ key, icon: Icon, fallback }) => {
+              const active = key === navSection;
+              return (
+                <DropdownMenuItem key={key}
+                  aria-current={active ? "page" : undefined}
+                  onSelect={() => onSelectSection(key)}
+                  className={cn("min-h-11 gap-3 text-sm font-normal",
+                    active ? "bg-sidebar-accent text-foreground" : "text-sidebar-content")}
+                >
+                  <Icon aria-hidden />
+                  <span className="min-w-0 flex-1 truncate">
+                    {t(`settings.nav.${key}`, { defaultValue: fallback })}
+                  </span>
+                  {active ? <Check aria-hidden /> : null}
+                </DropdownMenuItem>
+              );
+            })}
+            {onRestart || onLogout ? <DropdownMenuSeparator /> : null}
+            {onRestart ? (
               <DropdownMenuItem disabled={isRestarting} onSelect={restart}
                 className={cn("min-h-11 gap-3 text-sm font-normal", restartTone)}
               >{restartIcon}{restartLabel}</DropdownMenuItem>
-            </> : null}
+            ) : null}
+            {onLogout ? (
+              <DropdownMenuItem onSelect={logout}
+                className="min-h-11 gap-3 text-sm font-normal text-sidebar-content hover:bg-destructive/10 hover:text-destructive focus:bg-destructive/10 focus:text-destructive"
+              >
+                <LogOut className="h-4 w-4" aria-hidden />
+                <span>{t("app.account.logout")}</span>
+              </DropdownMenuItem>
+            ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
         {!hideHostSwitcher && hostNavigation && <HostSwitcher collapsed />}
