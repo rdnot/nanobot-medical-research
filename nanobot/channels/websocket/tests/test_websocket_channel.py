@@ -973,7 +973,7 @@ def test_default_config_includes_safe_bind_and_streaming() -> None:
 
 
 def test_token_issue_path_must_differ_from_websocket_path() -> None:
-    with pytest.raises(ValueError, match="token_issue_path must differ"):
+    with pytest.raises(ValueError, match="tokenIssuePath must differ"):
         WebSocketConfig(path="/ws", token_issue_path="/ws")
 
 
@@ -6124,7 +6124,9 @@ def test_sessions_list_reports_only_live_runs(monkeypatch, retired: bool) -> Non
         },
     ]
     session_manager.state.archives_imported = AsyncMock(return_value=True)
-    session_manager.state.query_metadata = AsyncMock(side_effect=lambda project, **filters: project([]))
+    session_manager.state.query_webui_catalog = AsyncMock(
+        side_effect=lambda project, *, archived=None: project([], []),
+    )
     monkeypatch.setattr(ws_http_module, "list_webui_sessions", lambda _session_manager, _stored: sessions)
     handle = session_handle_for_name("websocket:chat-1", "luma")
     monkeypatch.setattr(

@@ -22,8 +22,12 @@ describe("NanobotTui with a Herdr pane title reporter", () => {
   test("keeps the full terminal experience while reporting task titles", async () => {
     const setup = await createTestRenderer({ width: 80, height: 22, screenMode: "alternate-screen" })
     const titles: string[] = []
+    const states: string[] = []
+    const sessions: Array<string | null> = []
     let released = false
     const host: TuiHost = {
+      reportSession(chatId) { sessions.push(chatId) },
+      reportStatus(state) { states.push(state) },
       reportTitle(title) { titles.push(title) },
       release() { released = true },
     }
@@ -94,10 +98,50 @@ describe("NanobotTui with a Herdr pane title reporter", () => {
     })
 
     expect(titles).toEqual(["Ship the Herdr integration", "Approved"])
+    app.accept({ event: "turn_end", chat_id: "chat", turn_id: "turn-1", outcome: "failed" })
+    app.accept({ event: "turn_end", chat_id: "chat", turn_id: "turn-2", outcome: "completed" })
+    app.accept({ event: "goal_status", chat_id: "chat", status: "idle" })
+    expect(states).toEqual(["idle", "working", "blocked", "working", "done"])
 
+    app.accept({ event: "attached", chat_id: "other" })
+    await setup.flush()
     app.stop()
+    expect(sessions).toEqual(["chat", "other"]) // Host shutdown preserves the latest chat.
     expect(released).toBe(true)
   })
+})
+
+test("reports recovery and cancellation without erasing the preceding turn outcome on cleanup", async () => {
+  const setup = await createTestRenderer({ width: 72, height: 20 })
+  const states: string[] = []
+  const app = NanobotTui.mount(setup.renderer, options, client(), new MockTreeSitterClient(), {
+    reportStatus: (state) => states.push(state), reportTitle() {}, reportSession() {}, release() {},
+  })
+  try {
+    app.accept({ event: "turn_end", chat_id: "chat", outcome: "failed" })
+    app.accept({ event: "recovery_state", chat_id: "chat", recovery_id: "r", status: "awaiting_user" })
+    app.accept({ event: "recovery_state", chat_id: "chat", recovery_id: "r", status: "resuming" })
+    app.accept({ event: "turn_end", chat_id: "chat", outcome: "completed" })
+    app.accept({ event: "recovery_state", chat_id: "chat", recovery_id: "r", status: "recovered" })
+    app.accept({ event: "goal_status", chat_id: "chat", status: "running" })
+    app.accept({ event: "turn_end", chat_id: "chat", outcome: "cancelled" })
+    expect(states).toEqual(["idle", "error", "blocked", "working", "done", "working", "idle"])
+  } finally {
+    app.stop()
+  }
+})
+
+test.each(["exit", "/detach"])("%s withdraws the pane's resume request", async command => {
+  const setup = await createTestRenderer({ width: 72, height: 20 })
+  const sessions: Array<string | null> = []
+  const app = NanobotTui.mount(setup.renderer, options, client(), new MockTreeSitterClient(), {
+    reportSession: id => sessions.push(id), reportStatus() {}, reportTitle() {}, release() {},
+  })
+  app.accept({ event: "attached", chat_id: "chat" })
+  await setup.mockInput.typeText(command)
+  setup.mockInput.pressEnter()
+  await waitUntil(() => sessions.length === 2)
+  expect(sessions).toEqual(["chat", null])
 })
 
 if (process.platform !== "win32") {
@@ -142,6 +186,7 @@ if (process.platform !== "win32") {
 
     expect(exitCode).toBe(0)
     expect(error).toBe("")
+    expect(output).not.toContain("\x1b]7501;")
     expect(output).toContain("\x1b[?1049h")
     expect(output).toContain("\x1b[?1049l")
     expect(output.indexOf("\x1b[?1049l")).toBeLessThan(output.indexOf("Resume with:"))

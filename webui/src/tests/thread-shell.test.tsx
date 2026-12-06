@@ -9,6 +9,7 @@ import { SessionSearchDialog } from "@/components/SessionSearchDialog";
 import { ToastProvider } from "@/components/ui/toast";
 import i18n from "@/i18n";
 import { useSessions } from "@/hooks/useSessions";
+import * as clipboard from "@/lib/clipboard";
 import { ComposerDraftStore, clearStoredComposerDrafts } from "@/lib/composer-draft";
 import { CLI_APPS_CHANGED_EVENT } from "@/lib/cli-app-events";
 import type { CanonicalRunSnapshot, StreamError } from "@/lib/nanobot-client";
@@ -41,9 +42,6 @@ function makeClient() {
   const { client: lifecycle, receive } = createStreamClient();
   const errorHandlers = new Set<(err: StreamError) => void>();
   const statusHandlers = new Set<(status: ConnectionStatus) => void>();
-  const runtimeModelHandlers = new Set<
-    (modelName: string | null, modelPreset?: string | null) => void
-  >();
   const sessionUpdateHandlers = new Set<(chatId: string, scope?: string) => void>();
   let status: ConnectionStatus = "open";
   const sendMessage = vi.fn(lifecycle.sendMessage.bind(lifecycle));
@@ -79,14 +77,7 @@ function makeClient() {
     },
     onRunStatus: lifecycle.onRunStatus.bind(lifecycle),
     onRunCompletion: lifecycle.onRunCompletion.bind(lifecycle),
-    onRuntimeModelUpdate: (
-      handler: (modelName: string | null, modelPreset?: string | null) => void,
-    ) => {
-      runtimeModelHandlers.add(handler);
-      return () => {
-        runtimeModelHandlers.delete(handler);
-      };
-    },
+    onRuntimeModelUpdate: () => () => {},
     getRunState: lifecycle.getRunState.bind(lifecycle),
     restorePendingRun: lifecycle.restorePendingRun.bind(lifecycle),
     getRunTurnId: lifecycle.getRunTurnId.bind(lifecycle),
@@ -125,9 +116,6 @@ function makeClient() {
       for (const h of statusHandlers) h(status);
     },
     _emitChat(_chatId: string, ev: import("@/lib/types").InboundEvent) { receive(ev); },
-    _emitRuntimeModelUpdate(modelName: string | null, modelPreset?: string | null) {
-      for (const h of runtimeModelHandlers) h(modelName, modelPreset);
-    },
     _emitSessionUpdate(chatId: string, scope?: string) {
       for (const h of sessionUpdateHandlers) h(chatId, scope);
     },
@@ -167,12 +155,11 @@ function expectSendMessageWithTurn(
   client: ReturnType<typeof makeClient>,
   chatId: string,
   content: string,
-  options: unknown = undefined,
 ) {
   expect(client.sendMessage).toHaveBeenCalledWith(
     chatId,
     content,
-    options,
+    undefined,
     expect.objectContaining({ turnId: expect.any(String) }),
   );
 }
@@ -1360,8 +1347,11 @@ describe("ThreadShell", () => {
     }));
     expect(screen.getByTestId("composer-context-usage")).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("progressbar", { name: "Context" })).not.toHaveAttribute("aria-valuenow");
+    expect(screen.queryByTestId("composer-context-meter")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("composer-context-usage"));
-    await waitFor(() => expect(screen.queryByTestId("composer-context-usage")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("composer-context-usage")).toHaveAttribute("aria-expanded", "false"));
+    expect(screen.getByTestId("composer-context-usage")).toHaveAccessibleName("Open context usage");
+    expect(screen.queryByTestId("composer-context-meter")).not.toBeInTheDocument();
   });
 
   it("closes the context sidebar when starting a new conversation", async () => {
@@ -1435,7 +1425,11 @@ describe("ThreadShell", () => {
     fireEvent(window, new Event("resize"));
     fireEvent.click(trigger);
     expect(await screen.findByRole("button", { name: "first.md" })).toBeInTheDocument();
-    expect((host as HTMLElement).style.getPropertyValue("--sidebar-bottom-inset")).toBe("20px");
+    if (!multiplePanes) {
+      expect((host as HTMLElement).style.getPropertyValue("--sidebar-bottom-inset")).toBe("20px");
+    } else {
+      expect(footer).toContainElement(input);
+    }
     const sidebar = screen.getByTestId("context-sidebar");
     await act(async () => view.rerender(wrap(client, <ThreadShell
       composerPortalTarget={footer} multiplePanes={multiplePanes}
@@ -1466,9 +1460,13 @@ describe("ThreadShell", () => {
       expect(screen.getByTestId("context-sidebar")).toBe(sidebar);
     }
     expect(await screen.findByRole("button", { name: "other.md" })).toBeInTheDocument();
-    expect((host as HTMLElement).style.getPropertyValue("--sidebar-bottom-inset")).toBe("20px");
     expect(screen.getByRole("progressbar", { name: "Context" })).toHaveAttribute("aria-valuenow", "20");
-    expect(host.querySelector(".thread-conversation")).toContainElement(newInput);
+    if (multiplePanes) {
+      expect(footer).toContainElement(newInput);
+    } else {
+      expect((host as HTMLElement).style.getPropertyValue("--sidebar-bottom-inset")).toBe("20px");
+      expect(host.querySelector(".thread-conversation")).toContainElement(newInput);
+    }
     fireEvent.click(screen.getByTestId("composer-context-usage"));
     await waitFor(() => expect(screen.queryByTestId("context-sidebar")).not.toBeInTheDocument());
     await act(async () => view.rerender(wrap(client, <ThreadShell
@@ -1574,11 +1572,13 @@ describe("ThreadShell", () => {
       settingsSnapshot={modelSettings("test-model", "deepseek")}
     />));
     await screen.findByText("Before compact");
+    const trigger = await screen.findByTestId("composer-context-usage");
     if (newReply) {
-      const trigger = await screen.findByTestId("composer-context-usage");
       expect(trigger).toHaveAccessibleName("Context 2%. Open context usage");
+      expect(screen.getByTestId("composer-context-meter")).toBeInTheDocument();
     } else {
-      expect(screen.queryByTestId("composer-context-usage")).not.toBeInTheDocument();
+      expect(trigger).toHaveAccessibleName("Open context usage");
+      expect(screen.queryByTestId("composer-context-meter")).not.toBeInTheDocument();
     }
   });
 
@@ -2076,7 +2076,7 @@ describe("ThreadShell", () => {
             name: "exec", phase: "error", error_code: "sandbox_launcher_missing", call_id: "sandbox-command",
           }] });
       });
-      const banner = (await screen.findByRole("button", { name: action })).closest<HTMLElement>('[role="status"]')!;
+      const banner = (await screen.findByRole("button", { name: action })).closest<HTMLElement>(".toast-card")!;
       expect(banner).toHaveTextContent(launcher);
       expect(input).toHaveFocus();
       fireEvent.click(within(banner).getByRole("button", { name: action }));
@@ -2107,7 +2107,7 @@ describe("ThreadShell", () => {
     emit("notice-a", false);
     expect(notice()).not.toBeInTheDocument();
     emit("notice-a", true);
-    const banner = notice()!.closest('[role="status"]') as HTMLElement;
+    const banner = notice()!.closest(".toast-card") as HTMLElement;
     expect(banner).toBeVisible();
     expect(screen.getByTestId("composer-model-logo-openai_codex")).toBeInTheDocument();
     expect(banner.textContent).not.toMatch(/expired|sign in/i);
@@ -2145,7 +2145,7 @@ describe("ThreadShell", () => {
       fallback: true, reauth_provider,
     }));
     emit();
-    const generic = screen.getByText(/This response used a fallback model/).closest('[role="status"]')!;
+    const generic = screen.getByText(/This response used a fallback model/).closest(".toast-card")!;
     fireEvent.click(within(generic as HTMLElement).getByRole("button", { name: "Dismiss" }));
     emit("openai_codex");
     const title = screen.getByText("OpenAI Codex authorization expired. Please sign in again.");
@@ -2154,7 +2154,7 @@ describe("ThreadShell", () => {
     expect(screen.queryByText(/This response used a fallback model/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open model settings" }));
     expect(openSettings).toHaveBeenCalledOnce();
-    fireEvent.click(within(title.closest('[role="status"]') as HTMLElement).getByRole("button", { name: "Dismiss" }));
+    fireEvent.click(within(title.closest(".toast-card") as HTMLElement).getByRole("button", { name: "Dismiss" }));
     emit("openai_codex");
     emit();
     expect(screen.queryByText(/authorization expired/)).not.toBeInTheDocument();
@@ -6498,7 +6498,7 @@ describe("ThreadShell", () => {
     rerender(wrap(client, <ThreadShell {...props} session={{ ...session("project-chat"), projectLocked }} />));
     expect(screen.queryByRole("button", { name: "Switch directory" })).not.toBeInTheDocument();
     expect(screen.getByTestId("thread-header")).not.toHaveTextContent("alpha");
-    expect(screen.getByRole("button", { name: "Workspace access mode: Default Permission" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Workspace access mode: Workspace only" })).toBeEnabled();
   });
 
   it("keeps normal running controls when attaching to a resumed task", async () => {
@@ -6552,6 +6552,69 @@ describe("ThreadShell", () => {
 
     expect(client.sendMessage).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "Stop response" })).toBeInTheDocument();
+  });
+
+  it("submits named /trigger without flashing or persisting a user bubble in new and existing chats while showing the creation toast", async () => {
+    const client = makeClient();
+    const command = `nanobot --home /tmp/team trigger trg_new "message"`;
+    let confirm!: () => void;
+    client.sendSystemCommand.mockImplementationOnce(() => new Promise((resolve) => {
+      confirm = () => resolve({ command_result: { command: "/trigger", trigger: { id: "trg_new", name: "Release monitor", command } } });
+    }));
+    let resolveCreate!: (id: string) => void;
+    const onCreateChat = vi.fn(() => new Promise<string>((resolve) => { resolveCreate = resolve; }));
+
+    const { rerender } = render(wrap(
+      client,
+      <ThreadShell
+        session={null}
+        title="New chat"
+        onToggleSidebar={() => {}}
+        onCreateChat={onCreateChat}
+      />,
+    ), { wrapper: ToastProvider });
+
+    // New chat (/new): while session creation is pending, /trigger <name> must not flash as an opening bubble.
+    fireEvent.change(screen.getByLabelText("Message input"), { target: { value: "/trigger Release monitor" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onCreateChat).toHaveBeenCalledOnce());
+    expect(within(screen.getByRole("status")).queryByText("/trigger Release monitor")).not.toBeInTheDocument();
+
+    // Complete session creation and navigate ThreadShell to the newly bound chat.
+    await act(async () => {
+      resolveCreate("chat-trigger-new");
+    });
+    rerender(wrap(
+      client,
+      <ThreadShell
+        session={session("chat-trigger-new")}
+        title="New chat"
+        onToggleSidebar={() => {}}
+        onCreateChat={onCreateChat}
+      />,
+    ));
+
+    await waitFor(() => expect(client.sendSystemCommand).toHaveBeenCalledWith("chat-trigger-new", "/trigger Release monitor", expect.any(Object)));
+    expect(client.sendMessage).not.toHaveBeenCalled();
+    rerender(wrap(client, <ThreadShell session={session("other-chat")} title="Other chat" onToggleSidebar={() => {}} />));
+    await act(async () => confirm());
+
+    expect(await screen.findByText("Trigger created: Release monitor")).toBeVisible();
+    const copy = vi.spyOn(clipboard, "copyTextToClipboard").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("Copied")).toBeVisible();
+      expect(copy.mock.calls).toEqual([[command], [command]]);
+    } finally { copy.mockRestore(); }
+    expect(screen.queryByText("/trigger Release monitor")).not.toBeInTheDocument();
+
+    // Existing chat: a second named /trigger also avoids flashing a user bubble, while errors stay visible.
+    client.sendSystemCommand.mockResolvedValueOnce({ text: "Trigger name already exists." });
+    fireEvent.change(screen.getByLabelText("Message input"), { target: { value: "/TRIGGER@bot\tDeploy check" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(client.sendMessage).not.toHaveBeenCalled();
+    expect(await screen.findByText("Trigger name already exists.")).toBeVisible();
   });
 
 });
