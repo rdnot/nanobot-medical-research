@@ -1370,6 +1370,7 @@ export interface McpPresetInfo {
   connection_summary: string;
   tool_count?: number;
   tool_names?: string[];
+  tool_descriptions?: Record<string, string>;
   checked_at?: string | null;
   error?: string | null;
   enabled_tools?: string[];
@@ -1430,6 +1431,7 @@ export interface McpPresetsPayload extends Partial<RestartState> {
     verification_failed?: string[];
     tool_count?: number;
     tool_names?: string[];
+    tool_descriptions?: Record<string, string>;
     checked_at?: string | null;
     error?: string | null;
   };

@@ -2,19 +2,16 @@ import {
   AboutIcon,
   AdvancedIcon,
   AppearanceIcon,
-  AppsIcon,
-  AutomationsIcon,
   Bell,
   CapabilitiesIcon,
   Check,
   ChevronDown,
   ChevronLeft,
   LogOut,
-  MessageCircleMore,
   ModelsIcon,
   OverviewIcon,
   RestartIcon,
-  SkillsIcon,
+  StopIcon,
   SystemIcon,
   type IconComponent,
 } from "@/icons";
@@ -52,15 +49,6 @@ const SETTINGS_NAV_ITEMS: Array<{ key: SettingsSectionKey; icon: IconComponent; 
   { key: "about", icon: AboutIcon, fallback: "About" },
 ];
 
-const WORKSPACE_NAV_ITEMS: Array<{ key: SettingsSectionKey; icon: IconComponent; fallback: string }> = [
-  { key: "channels", icon: MessageCircleMore, fallback: "Channels" },
-  { key: "apps", icon: AppsIcon, fallback: "Apps" },
-  { key: "skills", icon: SkillsIcon, fallback: "Skills" },
-  { key: "automations", icon: AutomationsIcon, fallback: "Automations" },
-];
-
-const ALL_NAV_ITEMS = [...SETTINGS_NAV_ITEMS, ...WORKSPACE_NAV_ITEMS];
-
 export function standaloneSectionTitle(section: SettingsSectionKey): string {
   if (section === "apps") return "Apps";
   if (section === "automations") return "Automations";
@@ -74,6 +62,8 @@ interface SettingsSidebarProps {
   onSelectSection: (section: SettingsSectionKey) => void;
   onBackToChat: () => void;
   onLogout?: () => void;
+  onStopInstance?: (trigger: HTMLButtonElement) => void;
+  stopDisabled?: boolean;
   hostChromeInset?: boolean;
   onRestart?: () => void;
   isRestarting?: boolean;
@@ -89,6 +79,8 @@ export function SettingsSidebar(props: SettingsSidebarProps) {
     onSelectSection,
     onBackToChat,
     onLogout,
+    onStopInstance,
+    stopDisabled,
     hostChromeInset,
     onRestart,
     isRestarting,
@@ -105,7 +97,7 @@ export function SettingsSidebar(props: SettingsSidebarProps) {
     : t("app.system.restartAction");
   const navSection = isCapabilitySection(activeSection) ? "capabilities" : activeSection;
   const activeNavItemRef = useRef<HTMLButtonElement>(null);
-  const activeItem = ALL_NAV_ITEMS.find((item) => item.key === navSection)
+  const activeItem = SETTINGS_NAV_ITEMS.find((item) => item.key === navSection)
     ?? SETTINGS_NAV_ITEMS[0];
   const activeLabel = t(`settings.nav.${activeItem.key}`, {
     defaultValue: activeItem.fallback,
@@ -171,31 +163,6 @@ export function SettingsSidebar(props: SettingsSidebarProps) {
               </button>
             );
           })}
-          <div className="my-2 border-t border-border/35 dark:border-white/[0.06]" role="separator" />
-          {WORKSPACE_NAV_ITEMS.map(({ key, icon: Icon, fallback }) => {
-            const active = key === navSection;
-            return (
-              <button
-                ref={active ? activeNavItemRef : undefined}
-                key={key}
-                type="button"
-                aria-current={active ? "page" : undefined}
-                onClick={() => onSelectSection(key)}
-                className={cn(
-                  SIDEBAR_ROW,
-                  SIDEBAR_SELECTION_ITEM_CLASS,
-                  active
-                    ? "text-sidebar-accent-foreground"
-                    : "text-sidebar-content settings-hover hover:text-foreground",
-                )}
-              >
-                <Icon className="h-4 w-4 shrink-0" aria-hidden />
-                <span className="truncate">
-                  {t(`settings.nav.${key}`, { defaultValue: fallback })}
-                </span>
-              </button>
-            );
-          })}
         </SidebarSelectionHighlight>
       </nav>
 
@@ -215,6 +182,13 @@ export function SettingsSidebar(props: SettingsSidebarProps) {
             {isRestarting ? <LoadingRing className="h-4 w-4" />
               : <RestartIcon className="h-4 w-4" aria-hidden />}
             <span>{restartLabel}</span>
+          </Button>
+        ) : null}
+        {onStopInstance ? (
+          <Button type="button" variant="ghost" onClick={(event) => onStopInstance(event.currentTarget)} disabled={stopDisabled}
+            className={cn(SIDEBAR_ROW, "text-sidebar-content hover:bg-destructive/10 hover:text-destructive")}>
+            <StopIcon className="h-4 w-4" aria-hidden />
+            <span>{t("app.system.stopInstance")}</span>
           </Button>
         ) : null}
         {onLogout ? (
@@ -242,6 +216,8 @@ function MobileSettingsNavigation({
   onSelectSection,
   onBackToChat,
   onLogout,
+  onStopInstance,
+  stopDisabled,
   hostChromeInset,
   onRestart,
   isRestarting,
@@ -256,6 +232,7 @@ function MobileSettingsNavigation({
   const { t } = useTranslation();
   const hostNavigation = useContext(HostNavigationContext);
   const [open, setOpen] = useState(false);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const restart = () => { setOpen(false); onRestart?.(); };
   const logout = () => { setOpen(false); onLogout?.(); };
   const restartTone = restartPending && !isRestarting
@@ -288,7 +265,7 @@ function MobileSettingsNavigation({
         ) : <span aria-hidden />}
         <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost"
+            <Button ref={menuTrigger} type="button" variant="ghost"
               aria-label={`${t("settings.sidebar.title")}: ${activeLabel}`}
               className="h-9 min-w-0 max-w-full justify-self-center gap-1.5 px-2.5 text-[14.5px] font-medium"
             >
@@ -317,29 +294,21 @@ function MobileSettingsNavigation({
                 </DropdownMenuItem>
               );
             })}
-            <DropdownMenuSeparator />
-            {WORKSPACE_NAV_ITEMS.map(({ key, icon: Icon, fallback }) => {
-              const active = key === navSection;
-              return (
-                <DropdownMenuItem key={key}
-                  aria-current={active ? "page" : undefined}
-                  onSelect={() => onSelectSection(key)}
-                  className={cn("min-h-11 gap-3 text-sm font-normal",
-                    active ? "bg-sidebar-accent text-foreground" : "text-sidebar-content")}
-                >
-                  <Icon aria-hidden />
-                  <span className="min-w-0 flex-1 truncate">
-                    {t(`settings.nav.${key}`, { defaultValue: fallback })}
-                  </span>
-                  {active ? <Check aria-hidden /> : null}
-                </DropdownMenuItem>
-              );
-            })}
-            {onRestart || onLogout ? <DropdownMenuSeparator /> : null}
+            {onRestart || onStopInstance || onLogout ? <DropdownMenuSeparator /> : null}
             {onRestart ? (
               <DropdownMenuItem disabled={isRestarting} onSelect={restart}
                 className={cn("min-h-11 gap-3 text-sm font-normal", restartTone)}
               >{restartIcon}{restartLabel}</DropdownMenuItem>
+            ) : null}
+            {onStopInstance ? (
+              <DropdownMenuItem disabled={stopDisabled} onSelect={() => {
+                setOpen(false);
+                if (menuTrigger.current) onStopInstance(menuTrigger.current);
+              }}
+                className="min-h-11 gap-3 text-sm font-normal text-sidebar-content focus:bg-destructive/10 focus:text-destructive">
+                <StopIcon className="h-4 w-4" aria-hidden />
+                <span>{t("app.system.stopInstance")}</span>
+              </DropdownMenuItem>
             ) : null}
             {onLogout ? (
               <DropdownMenuItem onSelect={logout}

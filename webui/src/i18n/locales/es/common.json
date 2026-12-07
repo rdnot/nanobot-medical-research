@@ -370,6 +370,11 @@
       "logout": "Cerrar sesión"
     },
     "system": {
+      "stopInstance": "Apagar nanobot",
+      "stopConfirmTitle": "¿Apagar nanobot?",
+      "stopConfirmDescription": "Tú y las demás personas que estén usando este nanobot perderéis la conexión.",
+      "stopAccepted": "Apagando nanobot…",
+      "stopUnconfirmed": "No se pudo confirmar si nanobot se apagó.",
       "restartAction": "Reiniciar",
       "restart": "Reiniciar nanobot",
       "restarting": "Reiniciando",
@@ -1989,8 +1994,7 @@
         "label": "Pendiente de envío",
         "guide": "Enviar ahora",
         "delete": "Eliminar mensaje",
-        "edit": "Editar mensaje",
-        "tooManyMentions": "Un mensaje puede mencionar hasta {{max}} conversaciones"
+        "edit": "Editar mensaje"
       },
       "attachImage": "Adjuntar archivos",
       "tools": {

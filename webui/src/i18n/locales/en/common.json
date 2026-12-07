@@ -370,6 +370,11 @@
       "logout": "Sign out"
     },
     "system": {
+      "stopInstance": "Shutdown",
+      "stopConfirmTitle": "Shut down nanobot?",
+      "stopConfirmDescription": "This disconnects you and anyone else using this nanobot.",
+      "stopAccepted": "Shutting down…",
+      "stopUnconfirmed": "Couldn’t confirm whether nanobot shut down.",
       "restartAction": "Restart",
       "restart": "Restart nanobot",
       "restarting": "Restarting",
@@ -1989,8 +1994,7 @@
         "label": "Waiting to send",
         "guide": "Send now",
         "delete": "Delete message",
-        "edit": "Edit message",
-        "tooManyMentions": "A message can mention up to {{max}} chats"
+        "edit": "Edit message"
       },
       "attachImage": "Attach files",
       "tools": {

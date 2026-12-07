@@ -421,7 +421,7 @@ function ProviderRequestOptions({
         return (
           <div
             key={option.titleKey}
-            className="flex items-center justify-between gap-4 rounded-control px-4 py-3 transition-colors settings-hover focus-within:bg-sidebar-accent/60"
+            className="flex items-center justify-between gap-4 px-4 py-3"
           >
             <div className="flex min-w-0 items-center gap-3">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted/70 text-muted-foreground">
@@ -516,7 +516,7 @@ function ProviderAdvancedOptions({
                     <Button
                       type="button"
                       variant="outline"
-                      className="h-9 w-full justify-between rounded-full px-3 text-[13px]"
+                      className="h-9 w-full justify-between rounded-full ps-4 pe-3 text-[13px]"
                     >
                       <span className="font-mono text-[12px]">
                         {thinkingStyleOptions.find(

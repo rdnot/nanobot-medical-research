@@ -370,6 +370,11 @@
       "logout": "Keluar"
     },
     "system": {
+      "stopInstance": "Matikan nanobot",
+      "stopConfirmTitle": "Matikan nanobot?",
+      "stopConfirmDescription": "Anda dan orang lain yang menggunakan nanobot ini akan terputus.",
+      "stopAccepted": "Mematikan nanobot…",
+      "stopUnconfirmed": "Belum bisa dipastikan apakah nanobot sudah mati.",
       "restartAction": "Mulai ulang",
       "restart": "Mulai ulang nanobot",
       "restarting": "Memulai ulang",
@@ -1989,8 +1994,7 @@
         "label": "Menunggu dikirim",
         "guide": "Kirim sekarang",
         "delete": "Hapus pesan",
-        "edit": "Ubah pesan",
-        "tooManyMentions": "Satu pesan dapat menyebut hingga {{max}} percakapan"
+        "edit": "Ubah pesan"
       },
       "attachImage": "Lampirkan file",
       "tools": {
