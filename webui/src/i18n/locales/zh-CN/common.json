@@ -370,6 +370,11 @@
       "logout": "退出登录"
     },
     "system": {
+      "stopInstance": "关闭 nanobot",
+      "stopConfirmTitle": "关闭 nanobot？",
+      "stopConfirmDescription": "你和其他正在使用它的人都会断开连接。",
+      "stopAccepted": "正在关闭…",
+      "stopUnconfirmed": "无法确认 nanobot 是否已关闭。",
       "restartAction": "重启",
       "restart": "重启 nanobot",
       "restarting": "正在重启",
@@ -1989,8 +1994,7 @@
         "label": "等待发送",
         "guide": "立即发送",
         "delete": "删除消息",
-        "edit": "编辑消息",
-        "tooManyMentions": "每条消息最多提及 {{max}} 个会话"
+        "edit": "编辑消息"
       },
       "attachImage": "添加文件",
       "tools": {

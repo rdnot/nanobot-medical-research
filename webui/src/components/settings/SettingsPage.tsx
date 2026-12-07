@@ -31,7 +31,8 @@ import { providerFormFromRow } from "@/components/settings/models/providerForm";
 import { AboutSettings, AppearanceSettings, OverviewSettings } from "@/components/settings/overview/OverviewSettings";
 import { TokenUsageOverview } from "@/components/settings/TokenUsageOverview";
 import { NotificationSettings } from "@/components/settings/notifications/NotificationSettings";
-import { SettingsSidebar, standaloneSectionTitle } from "@/components/settings/SettingsSidebar";
+import { standaloneSectionTitle } from "@/components/settings/SettingsSidebar";
+import { GatewaySettingsSidebar } from "@/components/settings/GatewaySettingsSidebar";
 import {
   NanobotFeatureInstallDialog,
   SettingsGroup,
@@ -698,7 +699,8 @@ export function SettingsPage({
   const animateSectionSwitch = sectionKey !== initialSectionKeyRef.current;
 
   const sidebarNode = showSidebar ? (
-    <SettingsSidebar
+    <GatewaySettingsSidebar
+      requestExit={requestExit}
       activeSection={activeSection}
       onSelectSection={selectSection}
       onBackToChat={backToChat}
@@ -882,7 +884,7 @@ export function SettingsPage({
                 <button
                   type="button"
                   onClick={backToChat}
-                  className="touch-target mb-4 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors settings-hover hover:text-foreground lg:hidden"
+                  className="touch-target mb-4 inline-flex items-center gap-1.5 rounded-full ps-2.5 pe-3.5 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors settings-hover hover:text-foreground lg:hidden"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
                   {t("settings.backToChat")}
