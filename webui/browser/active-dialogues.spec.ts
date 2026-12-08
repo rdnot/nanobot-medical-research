@@ -6,13 +6,36 @@ test.use({ serviceWorkers: "block" });
 
 const titles = ["Review release notes", "Check browser layout", "Update the guide"];
 
+type SeedSession = {
+  title: string;
+  project?: { path: string; name: string };
+  handle?: string;
+  row?: Partial<ActiveDialogueRow>;
+};
+
 // Use the application shell, not a panel fixture: a visible running topic must count too.
-async function openChats(page: Page, width = 1440) {
+async function openChats(page: Page, width = 1440, sessionTitles: readonly (string | SeedSession)[] = titles) {
   await page.setViewportSize({ width, height: 800 });
   await page.addInitScript(() => localStorage.setItem("nanobot.locale", "en"));
-  const sessions = titles.map((title, i) => ({ key: `websocket:topic-${i}`, title,
-    handle: i < 2 ? { id: `handle_${String(i + 1).padStart(32, "0")}`, name: ["notes", "layout"][i] } : null,
-    created_at: "2025-01-02T10:00:00Z", updated_at: "2025-01-02T10:05:00Z", preview: title }));
+  const sessions = sessionTitles.map((entry, i) => {
+    const spec: SeedSession = typeof entry === "string"
+      ? {
+        title: entry,
+        project: i === 2 ? { path: "/demo/docs", name: "Docs" } : undefined,
+        handle: i < 2 ? ["notes", "layout"][i] : undefined,
+      }
+      : entry;
+    return {
+      key: `websocket:topic-${i}`,
+      title: spec.title,
+      workspace_scope: spec.project ? { project_path: spec.project.path, project_name: spec.project.name } : undefined,
+      handle: spec.handle ? { id: `handle_${String(i + 1).padStart(32, "0")}`, name: spec.handle } : null,
+      created_at: "2025-01-02T10:00:00Z",
+      updated_at: "2025-01-02T10:05:00Z",
+      preview: spec.title,
+      seedRow: spec.row,
+    };
+  });
   await page.route("**/webui/bootstrap*", route => route.fulfill({ json: {
     token: "fixture", api_token: "fixture", ws_path: "/active-dialogues-events", expires_in: 300,
     terminal: { webui: { capabilities: ["webui.core.v1"] } },
@@ -44,11 +67,21 @@ async function openChats(page: Page, width = 1440) {
     });
   });
   await page.goto("/#/chat/websocket%3Atopic-0");
-  await expect(page.getByRole("textbox", { name: "Message Review release notes" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: `Message ${sessions[0].title}` })).toBeVisible();
   await expect.poll(() => Boolean(socket)).toBe(true);
-  const start = (i: number) => {
-    rows.push({ key: sessions[i].key, sequence: i + 1, running: true, queued: false, unread: false,
-      recovery: false, viewed_until_ms: 0, active_until_ms: 0 });
+  const start = (i: number, override?: Partial<ActiveDialogueRow>) => {
+    rows.push({
+      key: sessions[i].key,
+      sequence: i + 1,
+      running: true,
+      queued: false,
+      unread: false,
+      recovery: false,
+      viewed_until_ms: 0,
+      active_until_ms: 0,
+      ...sessions[i].seedRow,
+      ...override,
+    });
     socket.send(snapshot());
   };
   start(0); start(1);
@@ -88,10 +121,12 @@ test("keeps a movable desktop list while switching conversations; mobile uses a 
   await expect(popover).toBeHidden();
   await expect(trigger(2)).toBeFocused();
   await trigger(2).click();
+  await expect(popover.getByText("Chats", { exact: true })).toBeVisible();
   const pin = page.getByRole("button", { name: "Pin panel" });
   await pin.hover();
   await expect(page.getByRole("tooltip", { name: "Pin panel" })).toBeVisible();
   await pin.click();
+  await expect(page.getByRole("region", { name: "Chats" }).getByText("Chats", { exact: true })).toBeVisible();
   const grip = page.getByRole("button", { name: "Move panel" });
   await expect(grip).toBeFocused();
   await expect(page.getByRole("tooltip", { name: "Move panel" })).toBeVisible();
@@ -125,6 +160,7 @@ test("keeps a movable desktop list while switching conversations; mobile uses a 
   await trigger(3).click();
   const mobileSheet = page.getByRole("dialog", { name: "Chats" });
   await expect(mobileSheet).toBeVisible();
+  await expect(mobileSheet.getByRole("heading", { name: "Chats" })).toBeVisible();
   await expect.poll(async () => {
     const bounds = await mobileSheet.boundingBox();
     return bounds ? bounds.y + bounds.height : 0;
@@ -186,6 +222,191 @@ test("yields automatic pinning on constrained views, narrow desktop, and open Co
   await expect(floatingPanel).toBeVisible();
 });
 
+test("fades the bottom edge only while more chats are below it", async ({ page }) => {
+  const names = [...titles, ...Array.from({ length: 12 }, (_, i) => `Chat ${i + 4}`)];
+  const start = await openChats(page, 1280, names);
+  await page.getByRole("button", { name: "Chats: 2" }).click();
+  const panel = page.getByRole("dialog", { name: "Chats" });
+  const list = panel.getByRole("list").first();
+  const footer = panel.getByRole("button", { name: "View all" });
+  await expect(list).toHaveCSS("mask-image", "none");
+
+  for (let i = 2; i < names.length; i++) start(i);
+  await expect(list.getByRole("button")).toHaveCount(names.length);
+  await expect(list).toHaveCSS("mask-image", /linear-gradient/);
+  await panel.evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)).then(() => {}));
+  const footerTop = (await footer.boundingBox())!.y;
+  await list.hover();
+  await page.mouse.wheel(0, 100);
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await expect(list).toHaveCSS("mask-image", /linear-gradient/);
+  await list.getByRole("button").last().focus();
+  await expect(list).toHaveCSS("mask-image", "none");
+  expect((await footer.boundingBox())!.y).toBeCloseTo(footerTop, 0);
+
+  // Grouping collapses the list to 2 project rows, removing the scroll fade.
+  await panel.getByTestId("active-dialogues-group-trigger").click();
+  await page.getByTestId("active-dialogues-group-menu").getByRole("menuitemradio", { name: "Project" }).click();
+  await expect(list).toHaveCSS("mask-image", "none");
+});
+
+test("combines Group by and Filter across dimensions with desktop cascading submenus, edge collision, and mobile drill-down", async ({ page }) => {
+  const future = Date.now() + 8 * 3600_000;
+  const seed: SeedSession[] = [
+    { title: "Release checks", project: { path: "/demo/atlas", name: "Atlas" }, handle: "atlas-1", row: { running: false, recovery: true } },
+    { title: "Release checks", project: { path: "/demo/beacon", name: "Beacon" }, handle: "beacon-1", row: { running: false, unread: true } },
+    { title: "Smoke run", project: { path: "/demo/atlas", name: "Atlas" }, handle: "atlas-2", row: { running: false, unread: true } },
+    { title: "Docs sweep", project: { path: "/demo/cedar", name: "Cedar" }, handle: "cedar-1", row: { running: false, active_until_ms: future } },
+    { title: "Loose note", handle: "inbox-1", row: { running: false, viewed_until_ms: future } },
+  ];
+  const start = await openChats(page, 1440, seed);
+  start(2); start(3); start(4);
+
+  const panel = page.getByRole("region", { name: "Chats" });
+  const groupBtn = panel.getByTestId("active-dialogues-group-trigger");
+  const filterBtn = panel.getByTestId("active-dialogues-filter-trigger");
+  const filterMenu = page.getByTestId("active-dialogues-filter-menu");
+  const selectGroup = async (scope: typeof panel, name: string) => {
+    await scope.getByTestId("active-dialogues-group-trigger").click();
+    await page.getByTestId("active-dialogues-group-menu").getByRole("menuitemradio", { name }).click();
+  };
+
+  // Compact toolbar row keeps Group by and Filter between title and Unpin.
+  const [titleBox, groupBox, filterBox, unpinBox] = (await Promise.all([
+    panel.getByText("Chats", { exact: true }).boundingBox(),
+    groupBtn.boundingBox(),
+    filterBtn.boundingBox(),
+    panel.getByRole("button", { name: "Unpin panel" }).boundingBox(),
+  ])).map(b => b!);
+  expect(groupBox.x).toBeGreaterThan(titleBox.x);
+  expect(filterBox.x).toBeGreaterThan(groupBox.x);
+  expect(unpinBox.x).toBeGreaterThan(filterBox.x);
+  expect(Math.abs(groupBox.y - unpinBox.y)).toBeLessThanOrEqual(4);
+
+  // Direction 1: Group by Project + Filter by Status ("New reply").
+  await selectGroup(panel, "Project");
+  for (const name of [/Atlas 2/, /Beacon 1/, /Cedar 1/, /No project 1/]) {
+    await expect(panel.getByRole("button", { name })).toBeVisible();
+  }
+  await filterBtn.click();
+  await filterMenu.getByRole("group", { name: "Status" }).getByRole("checkbox", { name: /New reply/ }).click();
+  await expect(filterBtn).toHaveAttribute("data-active", "true");
+  await expect(filterBtn).toHaveAttribute("aria-label", "Filter (1)");
+  // A single outside click after toggling a filter must dismiss the filter popover immediately.
+  await page.mouse.click(400, 400);
+  await expect(filterMenu).toHaveCount(0);
+
+  await expect(panel.getByRole("button", { name: /Atlas 1/ })).toBeVisible();
+  await expect(panel.getByRole("button", { name: /Beacon 1/ })).toBeVisible();
+  await expect(panel.getByRole("button", { name: /Cedar/ })).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: /No project/ })).toHaveCount(0);
+
+  // Hover Beacon on right-docked panel: submenu flips left within viewport and opens topic-1 (not Atlas's topic-0).
+  await panel.getByRole("button", { name: /Beacon 1/ }).hover();
+  const beaconMenu = page.getByTestId("active-dialogue-dimension-menu-project:/demo/beacon");
+  await expect(beaconMenu).toHaveAttribute("data-side", "left");
+  const submenuBox = (await beaconMenu.boundingBox())!;
+  expect(submenuBox.x).toBeGreaterThanOrEqual(8);
+  expect(submenuBox.x + submenuBox.width).toBeLessThanOrEqual(1440 - 8);
+  await beaconMenu.getByRole("button", { name: /Release checks/ }).click();
+  await expect(page).toHaveURL(/topic-1$/);
+
+  // Direction 2 (reverse): Group by Status + Filter by Project (Atlas OR No project).
+  await selectGroup(panel, "Status");
+  await filterBtn.click();
+  await filterMenu.getByRole("button", { name: "Clear filters" }).click();
+  const projectGroup = filterMenu.getByRole("group", { name: "Project" });
+  await projectGroup.getByRole("checkbox", { name: /Atlas/ }).click();
+  await projectGroup.getByRole("checkbox", { name: /No project/ }).click();
+  await page.keyboard.press("Escape");
+
+  for (const name of [/Needs attention 1/, /New reply 1/, /Recently viewed 1/]) {
+    await expect(panel.getByRole("button", { name })).toBeVisible();
+  }
+  await expect(panel.getByRole("button", { name: /Recently active/ })).toHaveCount(0);
+  await panel.getByRole("button", { name: /Recently viewed 1/ }).hover();
+  await page.getByTestId("active-dialogue-dimension-menu-status:viewed").getByRole("button", { name: /Loose note/ }).click();
+  await expect(page).toHaveURL(/topic-4$/);
+
+  // Empty intersection shows empty state + Clear filters.
+  await filterBtn.click();
+  await filterMenu.getByRole("group", { name: "Status" }).getByRole("checkbox", { name: /Recently active/ }).click();
+  await page.keyboard.press("Escape");
+  await expect(panel.getByText("No matching chats")).toBeVisible();
+  await panel.getByRole("button", { name: "Clear filters" }).click();
+  await expect(filterBtn).not.toHaveAttribute("data-active");
+
+  // Mobile touch layered drill-down and return.
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.getByTestId("live-pulse-trigger").click();
+  const sheet = page.getByRole("dialog", { name: "Chats" });
+  await selectGroup(sheet, "Project");
+  await sheet.getByRole("button", { name: /Atlas 2/ }).click();
+  await expect(sheet.getByTestId("active-dialogues-mobile-back")).toBeVisible();
+  await expect(sheet.getByRole("button", { name: /Smoke run/ })).toBeVisible();
+  await sheet.getByTestId("active-dialogues-mobile-back").click();
+  await sheet.getByRole("button", { name: /Cedar 1/ }).click();
+  await sheet.getByRole("button", { name: /Docs sweep/ }).click();
+  await expect(page).toHaveURL(/topic-3$/);
+  await expect(sheet).toBeHidden();
+});
+
+test("keeps a cascading group submenu open along diagonal pointer paths across sibling groups", async ({ page }) => {
+  const future = Date.now() + 8 * 3600_000;
+  const viewed = { running: false, viewed_until_ms: future };
+  const seed: SeedSession[] = [
+    { title: "Atlas check", project: { path: "/demo/atlas", name: "Atlas" }, handle: "a1", row: viewed },
+    ...["Beacon 1", "Beacon 2", "Beacon 3", "Beacon 4", "Beacon bottom item"].map((title, i) => ({
+      title, project: { path: "/demo/beacon", name: "Beacon" }, handle: `b${i + 1}`, row: i === 0 ? { running: false, unread: true } : viewed,
+    })),
+    { title: "Cedar check", project: { path: "/demo/cedar", name: "Cedar" }, handle: "c1", row: viewed },
+    { title: "Loose note", handle: "i1", row: viewed },
+  ];
+  const start = await openChats(page, 1440, seed);
+  for (let i = 2; i < seed.length; i++) start(i);
+
+  const panel = page.getByRole("region", { name: "Chats" });
+  const beaconMenu = page.getByTestId("active-dialogue-dimension-menu-project:/demo/beacon");
+  await panel.getByTestId("active-dialogues-group-trigger").click();
+  await page.getByTestId("active-dialogues-group-menu").getByRole("menuitemradio", { name: "Project" }).click();
+
+  const sweepToBottom = async (expectedSide: "left" | "right", startXRatio: number) => {
+    const rowBox = (await panel.getByRole("button", { name: /Beacon 5/ }).boundingBox())!;
+    await page.mouse.move(rowBox.x + rowBox.width * startXRatio, rowBox.y + rowBox.height / 2);
+    await expect(beaconMenu).toHaveAttribute("data-side", expectedSide);
+    const bottomItem = beaconMenu.getByRole("button", { name: /Beacon bottom item/ });
+    const bottomBox = (await bottomItem.boundingBox())!;
+    await page.mouse.move(bottomBox.x + bottomBox.width / 2, bottomBox.y + bottomBox.height / 2, { steps: 14 });
+    await expect(beaconMenu).toBeVisible();
+    await expect(page.getByTestId("active-dialogue-dimension-menu-project:/demo/cedar")).toHaveCount(0);
+    await bottomItem.click();
+    await expect(page).toHaveURL(/topic-5$/);
+  };
+
+  // Opening Group by closes an active cascading submenu and blocks underlying hover until dismissed.
+  const beaconRowBox = (await panel.getByRole("button", { name: /Beacon 5/ }).boundingBox())!;
+  await page.mouse.move(beaconRowBox.x + beaconRowBox.width * 0.7, beaconRowBox.y + beaconRowBox.height / 2);
+  await expect(beaconMenu).toBeVisible();
+  await panel.getByTestId("active-dialogues-group-trigger").click();
+  const groupMenu = page.getByTestId("active-dialogues-group-menu");
+  await expect(groupMenu).toBeVisible();
+  await expect(beaconMenu).toHaveCount(0);
+  const looseBox = (await panel.getByRole("button", { name: /No project 1/ }).boundingBox())!;
+  await page.mouse.move(looseBox.x + looseBox.width - 12, looseBox.y + looseBox.height / 2);
+  await expect(page.locator("[data-active-dialogue-submenu][data-testid^='active-dialogue-dimension-menu-']")).toHaveCount(0);
+  await page.mouse.click(looseBox.x + looseBox.width - 12, looseBox.y + looseBox.height / 2);
+  await expect(groupMenu).toHaveCount(0);
+
+  // 1. Right-docked (submenu opens left), then 2. Drag to left edge (submenu opens right).
+  await sweepToBottom("left", 0.7);
+  const gripBox = (await panel.getByRole("button", { name: "Move panel" }).boundingBox())!;
+  await page.mouse.move(gripBox.x + gripBox.width / 2, gripBox.y + gripBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(40, gripBox.y + gripBox.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await sweepToBottom("right", 0.3);
+});
+
 test("only an explicitly opened chat list takes keyboard focus", async ({ page }) => {
   await openChats(page, 1280);
   const trigger = page.getByRole("button", { name: "Chats: 2" });
@@ -208,6 +429,10 @@ test("only an explicitly opened chat list takes keyboard focus", async ({ page }
   await expect(list).toBeVisible();
   await trigger.click();
   await expect(list).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(list.getByTestId("active-dialogues-group-trigger")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(list.getByTestId("active-dialogues-filter-trigger")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(list.getByRole("button", { name: "Pin panel" })).toBeFocused();
   await page.keyboard.press("Tab");

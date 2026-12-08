@@ -422,6 +422,7 @@
     "newChat": "Chủ đề mới",
     "searchAria": "Tìm kiếm",
     "searchPlaceholder": "Tìm trong nội dung đã tải",
+    "searchLimit": "Nội dung khớp với {{count}} cuộc trò chuyện. Hãy thu hẹp tìm kiếm.",
     "noSearchResults": "Không có chủ đề phù hợp",
     "settings": "Cài đặt",
     "language": {
@@ -1794,7 +1795,22 @@
       "running": "Đang chạy",
       "queued": "Trong hàng đợi",
       "recovery": "Cần chú ý",
-      "updated": "Có phản hồi mới"
+      "updated": "Có phản hồi mới",
+      "recent": "Hoạt động gần đây",
+      "viewed": "Xem gần đây",
+      "general": "Không có dự án",
+      "groupBy": "Nhóm theo",
+      "groupByActive": "Nhóm theo: {{dimension}}",
+      "groupNone": "Không nhóm",
+      "groupByStatus": "Trạng thái",
+      "groupByProject": "Dự án",
+      "filter": "Lọc",
+      "filterActive": "Lọc ({{count}})",
+      "status": "Trạng thái",
+      "project": "Dự án",
+      "clearFilters": "Xóa bộ lọc",
+      "filteredEmpty": "Không có hội thoại phù hợp",
+      "backToGroups": "Quay lại các nhóm"
     },
     "activity": {
       "waiting": "Chờ xác nhận",
@@ -1882,6 +1898,7 @@
       "completed": "Đã hoàn thành: {{count}}",
       "needsReview": "Cần kiểm tra: {{count}}"
     },
+    "responseStopped": "Đã dừng phản hồi",
     "compaction": {
       "reasons": {
         "idle": {

@@ -4,7 +4,7 @@ import asyncio
 import sqlite3
 import threading
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from copy import deepcopy
@@ -13,14 +13,13 @@ from datetime import datetime
 from typing import Any, TypeVar, cast
 
 from nanobot.bus.events import INBOUND_META_TURN_ID, InboundMessage
-from nanobot.session.display_history import HistoryFact, HistoryImport, HistoryKind, HistoryReader
+from nanobot.session.display_history import HistoryFact, HistoryKind, HistoryReader
 from nanobot.session.keys import is_dream_session
 from nanobot.session.manager import (
     EDIT_RECEIPT_KEY,
     GENERATION_HISTORY_KEYS,
     Session,
     SessionIdentity,
-    SessionInfo,
     SessionPolicy,
     fork_session,
 )
@@ -747,13 +746,6 @@ class SessionState:
             metadata = {**baseline.metadata, _CHECKPOINT_KEY: committed.metadata[_CHECKPOINT_KEY]}
             draft._baseline = replace(baseline, metadata=metadata, provider_state=committed.provider_state)  # pyright: ignore[reportPrivateUsage]
 
-    async def migrate_history(
-        self, name: str, collect: Callable[[list[SessionInfo]], list[HistoryImport]],
-    ) -> None:
-        await self._execute(
-            None, lambda: self._store.migrate_history(name, collect), operation_name="migrate_history",
-        )
-
     async def project_history(
         self, key: str, project: Callable[[HistoryReader], _T],
     ) -> _T:
@@ -792,6 +784,8 @@ class SessionState:
             if session.generation != expected_generation:
                 raise SessionConflictError("delivery belongs to a replaced session")
             session.add_message("assistant", content, **values)
+            session.provider_state = None
+            session.metadata.pop("_last_usage", None)
 
         await self._execute(
             key,
@@ -856,6 +850,7 @@ class SessionState:
                 summary, insert_at=archive_end, last_active=source.updated_at,
             )
             session.provider_state = None
+            session.metadata.pop("_last_usage", None)
         await self._execute(source.key, lambda: self._change(source.key, change))
 
     async def read_metadata(self, key: str) -> dict[str, Any] | None:
@@ -973,6 +968,20 @@ class SessionState:
             return context.run(project, listing(archived=archived, keys=keys))
 
         return await self._execute(None, read, operation_name="query_metadata", write=False, barrier=False)
+
+    async def project_webui_histories(
+        self, keys: Sequence[str], project: Callable[[Iterator[HistoryReader]], _T], *,
+        listed: Callable[[dict[str, Any]], bool], cancelled: threading.Event,
+    ) -> _T:
+        """Authorize and project selected catalog entries from the same committed snapshot."""
+        def read() -> _T:
+            rows = self._store.list_webui_metadata(keys=keys)
+            allowed = {row['key'] for row in rows if listed(row['metadata'])}
+            with self._store.transaction(write=False) as db:
+                return project(HistoryReader(db, key, self._store.path) for key in keys if key in allowed)
+
+        return await self._execute(None, lambda: self._store.run_read(read, cancelled=cancelled),
+                                   operation_name="project_webui_histories", write=False, barrier=False)
 
     async def webui_history_keys(self) -> list[str]:
         return await self._execute(
@@ -1163,7 +1172,7 @@ class SessionState:
             if session.last_archived > boundary:
                 session.last_archived = 0
                 session.metadata.pop("_last_summary", None)
-            for name in GENERATION_HISTORY_KEYS | self._generation_exclusions | {"_last_usage", "request_origin"}:
+            for name in GENERATION_HISTORY_KEYS | self._generation_exclusions | {"request_origin"}:
                 session.metadata.pop(name, None)
             followup_id = record_pending_followup(session, message)
             if followup_id is None:
@@ -1281,7 +1290,10 @@ class SessionState:
                 raise SessionConflictError("cannot import into an active or interrupted session")
             if require_empty and session.messages:
                 raise SessionConflictError("restore target is not empty")
-            session.messages.extend(records)
+            if records:
+                session.messages.extend(records)
+                session.provider_state = None
+                session.metadata.pop("_last_usage", None)
             session.metadata.update(values)
             session.updated_at = datetime.now()
             return session

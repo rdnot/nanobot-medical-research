@@ -90,9 +90,6 @@ class RecoveryCoordinator:
 
     async def scan(self) -> None:
         """Recover every interrupted WebUI session once at gateway startup."""
-        from nanobot.webui.history import initialize_history
-
-        await initialize_history(self.sessions)
         for key, unfinished in await self.sessions.state.recovery_candidates(WEBUI_SESSION_STORAGE_PREFIX):
             chat_id = webui_chat_id(key)
             if chat_id is None:
@@ -122,7 +119,7 @@ class RecoveryCoordinator:
         """Reject stale queued recoveries and let new user input supersede them."""
         recovery_id = message.metadata.get(RECOVERY_INBOUND_METADATA_KEY)
         if isinstance(recovery_id, str):
-            session = await self.sessions.state.get(message.session_key)
+            session = await self.sessions.state.get_header(message.session_key)
             state = recovery_state_from_metadata(session.metadata)
             return bool(
                 state
@@ -136,7 +133,7 @@ class RecoveryCoordinator:
             chat_id = webui_chat_id(message.session_key)
         if chat_id is None:
             return True
-        session = await self.sessions.state.get(message.session_key)
+        session = await self.sessions.state.get_header(message.session_key)
         state = recovery_state_from_metadata(session.metadata)
         if state and state["status"] in {"resuming", "awaiting_user", "failed"}:
             await self._cancel_active_recovery(message.session_key)
@@ -172,6 +169,11 @@ class RecoveryCoordinator:
         chat_id = webui_chat_id(session_key)
         if chat_id is None:
             return
+        if failure_kind != "model":
+            header = await self.sessions.state.get_header(session_key)
+            state = recovery_state_from_metadata(header.metadata)
+            if not state or state["status"] != "resuming":
+                return
         session = await self.sessions.state.get(session_key)
         state = recovery_state_from_metadata(session.metadata)
         if failure_kind == "model":

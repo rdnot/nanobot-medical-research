@@ -422,6 +422,7 @@
     "newChat": "New topic",
     "searchAria": "Search",
     "searchPlaceholder": "Search loaded content",
+    "searchLimit": "Message text matched {{count}} conversations. Narrow your search for more specific results.",
     "noSearchResults": "No matching topics",
     "settings": "Settings",
     "language": {
@@ -1794,7 +1795,22 @@
       "running": "Running",
       "queued": "Queued",
       "recovery": "Needs attention",
-      "updated": "New reply"
+      "updated": "New reply",
+      "recent": "Recently active",
+      "viewed": "Recently viewed",
+      "general": "No project",
+      "groupBy": "Group by",
+      "groupByActive": "Group by: {{dimension}}",
+      "groupNone": "No grouping",
+      "groupByStatus": "Status",
+      "groupByProject": "Project",
+      "filter": "Filter",
+      "filterActive": "Filter ({{count}})",
+      "status": "Status",
+      "project": "Project",
+      "clearFilters": "Clear filters",
+      "filteredEmpty": "No matching chats",
+      "backToGroups": "Back to groups"
     },
     "activity": {
       "waiting": "Waiting",
@@ -1882,6 +1898,7 @@
       "completed": "Completed: {{count}}",
       "needsReview": "Review needed: {{count}}"
     },
+    "responseStopped": "Response stopped",
     "compaction": {
       "reasons": {
         "idle": {

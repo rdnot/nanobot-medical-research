@@ -422,6 +422,7 @@
     "newChat": "Nouveau sujet",
     "searchAria": "Rechercher",
     "searchPlaceholder": "Rechercher dans le contenu chargé",
+    "searchLimit": "Le texte correspond à {{count}} conversations. Affinez votre recherche.",
     "noSearchResults": "Aucun sujet correspondant",
     "settings": "Paramètres",
     "language": {
@@ -1794,7 +1795,22 @@
       "running": "En cours",
       "queued": "En file d’attente",
       "recovery": "À vérifier",
-      "updated": "Nouvelle réponse"
+      "updated": "Nouvelle réponse",
+      "recent": "Récemment actives",
+      "viewed": "Récemment consultées",
+      "general": "Sans projet",
+      "groupBy": "Grouper par",
+      "groupByActive": "Grouper par : {{dimension}}",
+      "groupNone": "Sans regroupement",
+      "groupByStatus": "Statut",
+      "groupByProject": "Projet",
+      "filter": "Filtrer",
+      "filterActive": "Filtrer ({{count}})",
+      "status": "Statut",
+      "project": "Projet",
+      "clearFilters": "Effacer les filtres",
+      "filteredEmpty": "Aucune discussion correspondante",
+      "backToGroups": "Retour aux groupes"
     },
     "activity": {
       "waiting": "En attente",
@@ -1882,6 +1898,7 @@
       "completed": "Réussies : {{count}}",
       "needsReview": "À vérifier : {{count}}"
     },
+    "responseStopped": "Réponse arrêtée",
     "compaction": {
       "reasons": {
         "idle": {

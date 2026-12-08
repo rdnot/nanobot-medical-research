@@ -14,6 +14,8 @@ export type TurnUnit =
   | {
       type: "message";
       message: UIMessage;
+      /** Projected message ids sharing this bubble when answer slices were folded. */
+      answerIds?: string[];
       /** Number of raw UI messages represented by this display unit. */
       sourceMessageCount: number;
     };
@@ -238,6 +240,7 @@ function projectOrderedTurn(
     units.push({
       type: "message",
       message: mergeAssistantAnswers(answers),
+      ...(answers.length > 1 && { answerIds: answers.map((answer) => answer.id) }),
       sourceMessageCount: answerSourceMessageCount,
     });
     answers = [];
@@ -274,7 +277,7 @@ function projectOrderedTurn(
       absorbDisplayNoop();
       continue;
     }
-    if (message.kind === "compaction" || message.kind === "tools_summary" || message.renderAs === "text" || message.sideChannel) {
+    if (message.kind === "compaction" || message.kind === "turn_stopped" || message.kind === "tools_summary" || message.renderAs === "text" || message.sideChannel) {
       // FORK: the tools-summary recap is a standalone assistant bubble, not
       // part of the answer. It must be a hard boundary like compaction
       // notices — otherwise mergeAssistantAnswers would fold it into the

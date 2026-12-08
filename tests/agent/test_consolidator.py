@@ -411,7 +411,6 @@ class TestConsolidatorArchiveErrorHandling:
         invalid_cases = [
             ("error", "quota exceeded", None),
             ("error", "input too large", "context_window_exceeded"),
-            ("length", "partial summary", None),
             ("stop", "", None),
             ("stop", "<think>private reasoning only</think>", None),
         ]
@@ -485,6 +484,249 @@ class TestConsolidatorArchiveErrorHandling:
                 )
         mock_provider.chat_stream_with_retry.assert_not_awaited()
         assert consolidator.store.read_unprocessed_history(0) == []
+
+    async def test_archive_length_truncation_recovery_and_salvage(
+        self, tmp_path, mock_provider, runtime,
+    ):
+        from nanobot.providers.base import RetryBudget
+
+        sample_messages = [
+            {"role": "user", "content": "analyze malware sample 192.1.6-x64.exe"},
+            {"role": "assistant", "content": "Extracted payload at offset 0xdd200."},
+        ]
+        tools = [{"type": "function", "function": {"name": "inspect"}}]
+        high_effort_runtime = replace(
+            runtime,
+            generation=GenerationSettings(
+                temperature=0.1,
+                max_tokens=16_000,
+                reasoning_effort="max",
+            ),
+        )
+
+        # 1. Partial visible checkpoint continues once with identical prefix and reasoning_effort (KV cache hit)
+        cont_dir = tmp_path / "length_continue"
+        cont_dir.mkdir()
+        consolidator, store = _make_consolidator(cont_dir)
+        mock_provider.chat_stream_with_retry.reset_mock()
+        mock_provider.chat_stream_with_retry.side_effect = [
+            LLMResponse(
+                content="- [ephemeral] Active objective: finish report\n- [durable] Payload offset 0xdd",
+                reasoning_content="long reasoning",
+                finish_reason="length",
+            ),
+            LLMResponse(
+                content="200\n- [ephemeral] Next action: decode chunk",
+                finish_reason="stop",
+            ),
+        ]
+        result = await consolidator.archiver.archive(
+            sample_messages,
+            runtime=high_effort_runtime,
+            session_key="test:length-continue",
+            history=[{"role": "system", "content": "sys"}, *sample_messages],
+            request_tools=tools,
+            retry_budget=RetryBudget(2),
+        )
+        assert result == (
+            "- [ephemeral] Active objective: finish report\n"
+            "- [durable] Payload offset 0xdd200\n"
+            "- [ephemeral] Next action: decode chunk"
+        )
+        first_call, second_call = mock_provider.chat_stream_with_retry.await_args_list
+        assert first_call.kwargs["reasoning_effort"] == "max"
+        assert second_call.kwargs["reasoning_effort"] == "max"
+        assert first_call.kwargs["tools"] == second_call.kwargs["tools"] == tools
+        assert second_call.kwargs["messages"][:len(first_call.kwargs["messages"])] == first_call.kwargs["messages"]
+        assert second_call.kwargs["messages"][-2]["role"] == "assistant"
+        assert second_call.kwargs["messages"][-1]["role"] == "user"
+        assert store.read_unprocessed_history(since_cursor=0)[0]["content"] == result
+
+        # 2. Repeated length truncation salvages complete lines and drops the cut-off tail line
+        salvage_dir = tmp_path / "length_salvage"
+        salvage_dir.mkdir()
+        consolidator, store = _make_consolidator(salvage_dir)
+        mock_provider.chat_stream_with_retry.reset_mock()
+        mock_provider.chat_stream_with_retry.side_effect = [
+            LLMResponse(
+                content="- [ephemeral] Active objective: finish report\n- [durable] SHA256: abc",
+                finish_reason="length",
+            ),
+            LLMResponse(
+                content="def\n- [ephemeral] Next action: truncated mid-wo",
+                finish_reason="length",
+            ),
+        ]
+        salvaged = await _archive(consolidator, sample_messages, high_effort_runtime)
+        assert salvaged == (
+            "- [ephemeral] Active objective: finish report\n"
+            "- [durable] SHA256: abcdef"
+        )
+        assert store.read_unprocessed_history(since_cursor=0)[0]["content"] == salvaged
+
+        # 2b. Continuation that restarts with a fresh bullet replaces an orphan/incomplete tail line
+        restart_dir = tmp_path / "length_restart_bullet"
+        restart_dir.mkdir()
+        consolidator, _ = _make_consolidator(restart_dir)
+        mock_provider.chat_stream_with_retry.reset_mock()
+        mock_provider.chat_stream_with_retry.side_effect = [
+            LLMResponse(
+                content="- [permanent] Never execute samples locally.\n-",
+                finish_reason="length",
+            ),
+            LLMResponse(
+                content="- [permanent] Avoid speculative wording.\n- [durable] cut mid-line",
+                finish_reason="length",
+            ),
+        ]
+        restarted = await _archive(consolidator, sample_messages, high_effort_runtime)
+        assert restarted == (
+            "- [permanent] Never execute samples locally.\n"
+            "- [permanent] Avoid speculative wording."
+        )
+
+        # 3. Continuation error (e.g. context_window_exceeded) still salvages complete lines from attempt 1
+        err_salvage_dir = tmp_path / "length_err_salvage"
+        err_salvage_dir.mkdir()
+        consolidator, store = _make_consolidator(err_salvage_dir)
+        mock_provider.chat_stream_with_retry.reset_mock()
+        mock_provider.chat_stream_with_retry.side_effect = [
+            LLMResponse(
+                content="- [ephemeral] Active objective: finish report\n- [durable] Key file: foo.py\n- [ephemeral] cut",
+                finish_reason="length",
+            ),
+            LLMResponse(
+                content="input too large",
+                finish_reason="error",
+                error_kind="context_window_exceeded",
+            ),
+        ]
+        err_salvaged = await _archive(consolidator, sample_messages, high_effort_runtime)
+        assert err_salvaged == (
+            "- [ephemeral] Active objective: finish report\n"
+            "- [durable] Key file: foo.py"
+        )
+        assert store.read_unprocessed_history(since_cursor=0)[0]["content"] == err_salvaged
+
+        # 4. Zero retry budget still salvages complete lines without a second call
+        zero_budget_dir = tmp_path / "length_zero_budget"
+        zero_budget_dir.mkdir()
+        consolidator, _ = _make_consolidator(zero_budget_dir)
+        mock_provider.chat_stream_with_retry.reset_mock()
+        mock_provider.chat_stream_with_retry.side_effect = None
+        mock_provider.chat_stream_with_retry.return_value = LLMResponse(
+            content="- [ephemeral] Active objective: keep work\n- [ephemeral] cut",
+            finish_reason="length",
+        )
+        budget_salvaged = await consolidator.archiver.archive(
+            sample_messages,
+            runtime=high_effort_runtime,
+            session_key="test:zero-budget",
+            history=[{"role": "system", "content": "sys"}, *sample_messages],
+            request_tools=[],
+            retry_budget=RetryBudget(0),
+            persist=False,
+        )
+        assert budget_salvaged == "- [ephemeral] Active objective: keep work"
+        mock_provider.chat_stream_with_retry.assert_awaited_once()
+
+        # 5. Unsalvageable single cut-off fragment still raises ArchiveError without journaling
+        unsalvageable_dir = tmp_path / "length_unsalvageable"
+        unsalvageable_dir.mkdir()
+        consolidator, store = _make_consolidator(unsalvageable_dir)
+        mock_provider.chat_stream_with_retry.reset_mock()
+        mock_provider.chat_stream_with_retry.side_effect = None
+        mock_provider.chat_stream_with_retry.return_value = LLMResponse(
+            content="partial summary",
+            finish_reason="length",
+        )
+        with pytest.raises(ArchiveError, match="did not complete"):
+            await _archive(consolidator, sample_messages, runtime)
+        assert mock_provider.chat_stream_with_retry.await_count == 2
+        assert store.read_unprocessed_history(since_cursor=0) == []
+
+        # 6. Pure reasoning exhaustion (empty visible content) steps down reasoning_effort to "low"
+        for label, raw_content in (
+            ("empty_content", ""),
+            ("unclosed_think", "<think>exhausted entire budget thinking..."),
+        ):
+            reason_dir = tmp_path / f"length_reasoning_{label}"
+            reason_dir.mkdir()
+            consolidator, store = _make_consolidator(reason_dir)
+            mock_provider.chat_stream_with_retry.reset_mock()
+            mock_provider.chat_stream_with_retry.side_effect = [
+                LLMResponse(
+                    content=raw_content,
+                    reasoning_content="huge reasoning trace",
+                    finish_reason="length",
+                ),
+                LLMResponse(
+                    content="- [ephemeral] Active objective: recovered after stepping down",
+                    finish_reason="stop",
+                ),
+            ]
+            recovered = await _archive(consolidator, sample_messages, high_effort_runtime)
+            assert recovered == "- [ephemeral] Active objective: recovered after stepping down", label
+            first_call, second_call = mock_provider.chat_stream_with_retry.await_args_list
+            assert first_call.kwargs["reasoning_effort"] == "max"
+            assert second_call.kwargs["reasoning_effort"] == "low"
+            # History prefix is preserved and no invalid empty assistant turn is appended
+            assert second_call.kwargs["messages"][:-1] == first_call.kwargs["messages"][:-1]
+            assert second_call.kwargs["messages"][-1]["role"] == "user"
+            assert store.read_unprocessed_history(since_cursor=0)[0]["content"] == recovered
+
+        # 7. Native provider_state supports both length continuation and empty-reasoning retry
+        mock_provider.can_resume_conversation_state.return_value = True
+        native_dir = tmp_path / "length_native_state"
+        native_dir.mkdir()
+        consolidator, _ = _make_consolidator(native_dir)
+        incoming_state = _provider_state()
+        partial_state = ProviderConversationState(
+            kind="openai_responses",
+            provider="openai:test",
+            model="test-model",
+            version=1,
+            payload={"items": [{"type": "message", "id": "msg-partial"}]},
+        )
+        mock_provider.chat_stream_with_retry.reset_mock()
+        mock_provider.chat_stream_with_retry.side_effect = [
+            LLMResponse(
+                content="",
+                reasoning_content="burned reasoning",
+                finish_reason="length",
+                provider_state=partial_state,
+            ),
+            LLMResponse(
+                content="- [ephemeral] Line 1\n- [durable] Line ",
+                finish_reason="length",
+                provider_state=partial_state,
+            ),
+            LLMResponse(
+                content="2",
+                finish_reason="stop",
+            ),
+        ]
+        native_result = await consolidator.summarize_provider_compaction(
+            incoming_state,
+            [{"role": "system", "content": "stable system"}, *sample_messages],
+            None,
+            runtime=high_effort_runtime,
+            session_key="test:native-length",
+            tools=tools,
+            persist=False,
+        )
+        assert native_result == "- [ephemeral] Line 1\n- [durable] Line 2"
+        c1, c2, c3 = mock_provider.chat_stream_with_retry.await_args_list
+        assert c1.kwargs["reasoning_effort"] == "max"
+        assert c2.kwargs["reasoning_effort"] == "low"
+        assert c2.kwargs["provider_context"].conversation_state.payload == incoming_state.payload
+        assert c3.kwargs["reasoning_effort"] == "low"
+        assert c3.kwargs["provider_context"].conversation_state.payload == incoming_state.payload
+        assert [m["role"] for m in c3.kwargs["provider_context"].conversation_state.pending_messages] == [
+            "user",
+            "assistant",
+            "user",
+        ]
 
     async def test_cold_tokenizer_admits_archive_that_fits_in_tokens_not_bytes(
         self, consolidator, mock_provider, runtime, monkeypatch,
@@ -657,6 +899,145 @@ class TestCompactIdleSession:
         assert reloaded.last_archived == 20
         assert reloaded.get_history() == []
         mock_provider.chat_stream_with_retry.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("resume", [False, True])
+    async def test_idle_archive_uses_saved_context_count(self, tmp_path, mock_provider, runtime, resume):
+        from nanobot.providers.base import LLMUsage
+
+        rc, _ = _make_real_consolidator(tmp_path)
+        runtime = replace(runtime, context_window_tokens=4096)
+        session = rc.sessions.get_or_create("cli:idle")
+        session.add_message("user", " hello" * 6000)
+        session.add_message("assistant", "answered")
+        # A turn finishing near the normal turn budget (4096 - 100 - 1024 = 2972) still fits
+        # the archive window (4096 - 100 = 3996) once its reply and prompt delta are added.
+        call = LLMUsage.reported(input_tokens=2950, output_tokens=10)
+        session.metadata["_last_usage"] = (call + call).to_dict()
+        session.provider_state = _provider_state()
+        mock_provider.can_resume_conversation_state.return_value = resume
+        rc.sessions.save(session)
+        mock_provider.estimate_prompt_tokens.side_effect = lambda msgs, tools, model: (
+            (6000 if msgs[0]["role"] == "system" else 500), "test",
+        )
+        mock_provider.chat_stream_with_retry.return_value = LLMResponse(content="Checkpoint.")
+
+        assert await rc.compact_idle_session(session.key, runtime=runtime) == "Checkpoint."
+        req = mock_provider.chat_stream_with_retry.await_args.kwargs
+        assert req["messages"] == _build_test_messages(history=session.get_text_history(), current_message=_ARCHIVE_PROMPT)
+        assert mock_provider.estimate_prompt_tokens.call_args.args[0] == req["messages"][-2:]
+        if resume:
+            assert req["provider_context"].conversation_state.pending_messages == req["messages"][-1:]
+        else:
+            assert not req["provider_context"] or req["provider_context"].conversation_state is None
+        assert "_last_usage" not in (await rc.sessions.state.get(session.key)).metadata
+
+    @pytest.mark.asyncio
+    async def test_idle_archive_revokes_stale_usage_and_sizes_compacted_state(
+        self, tmp_path, loop_factory, mock_provider, runtime,
+    ):
+        from nanobot.providers.base import LLMUsage
+
+        runtime = replace(runtime, context_window_tokens=4096)
+        mock_provider.chat_stream_with_retry.return_value = LLMResponse(content="Checkpoint.")
+
+        # 1. Forking an early turn of a near-limit session must not inherit the tail's context count.
+        rc, _ = _make_real_consolidator(tmp_path / "fork")
+        try:
+            source = await rc.sessions.state.get("cli:source")
+            source.add_message("user", "short")
+            source.add_message("assistant", "ok")
+            source.add_message("user", "later huge turn")
+            source.add_message("assistant", "done")
+            source.metadata["_last_usage"] = LLMUsage.reported(input_tokens=3950, output_tokens=10).to_dict()
+            await rc.sessions.state.finish_turn(source)
+            await rc.sessions.state.fork("cli:source", "cli:forked", 1)
+            mock_provider.estimate_prompt_tokens.return_value = (200, "test")
+            assert await rc.compact_idle_session("cli:forked", runtime=runtime) == "Checkpoint."
+        finally:
+            await rc.sessions.state.aclose()
+
+        # 2. External deliveries and imports revoke saved provider_state and _last_usage.
+        for mode in ("delivery", "import"):
+            rc, _ = _make_real_consolidator(tmp_path / mode)
+            try:
+                mock_provider.can_resume_conversation_state.return_value = True
+                mock_provider.chat_stream_with_retry.reset_mock()
+                s = await rc.sessions.state.get(f"telegram:{mode}")
+                s.add_message("user", "initial")
+                s.add_message("assistant", "reply")
+                s.provider_state = _provider_state()
+                s.metadata["_last_usage"] = LLMUsage.reported(input_tokens=3950, output_tokens=10).to_dict()
+                await rc.sessions.state.finish_turn(s)
+                if mode == "delivery":
+                    header = await rc.sessions.state.get_header(s.key)
+                    await rc.sessions.state.record_delivery(
+                        s.key, "proactive alert", {"_channel_delivery": True},
+                        expected_generation=header.generation,
+                    )
+                else:
+                    await rc.sessions.state.import_messages(
+                        s.key, [{"role": "user", "content": "imported question"}],
+                    )
+                mock_provider.estimate_prompt_tokens.return_value = (300, "test")
+                assert await rc.compact_idle_session(s.key, runtime=runtime) == "Checkpoint."
+                req = mock_provider.chat_stream_with_retry.await_args.kwargs
+                assert not req["provider_context"] or req["provider_context"].conversation_state is None
+                expected_tail = "proactive alert" if mode == "delivery" else "imported question"
+                assert req["messages"][-2]["content"] == expected_tail
+            finally:
+                await rc.sessions.state.aclose()
+
+        # 3. A resumed native state with compacted context_tokens is not blocked by pre-compaction usage.
+        rc, _ = _make_real_consolidator(tmp_path / "compacted_state")
+        try:
+            mock_provider.can_resume_conversation_state.return_value = True
+            mock_provider.chat_stream_with_retry.reset_mock()
+            s = await rc.sessions.state.get("cli:compacted-state")
+            s.add_message("user", " hello" * 6000)
+            s.add_message("assistant", "compacted reply")
+            state = _provider_state()
+            state.payload["context_tokens"] = 400
+            s.provider_state = state
+            s.metadata["_last_usage"] = LLMUsage.reported(input_tokens=3950, output_tokens=10).to_dict()
+            await rc.sessions.state.finish_turn(s)
+            mock_provider.estimate_prompt_tokens.return_value = (150, "test")
+            assert await rc.compact_idle_session(s.key, runtime=runtime) == "Checkpoint."
+            req = mock_provider.chat_stream_with_retry.await_args.kwargs
+            assert req["provider_context"].conversation_state is not None
+        finally:
+            await rc.sessions.state.aclose()
+
+        # 4. In-request native compaction that commits a checkpoint clears stale context_tokens on _last_usage.
+        compacted_state = ProviderConversationState(
+            kind="openai_responses", provider="mock", model="test-model", version=1,
+            payload={"items": [{"type": "compaction", "encrypted_content": "opaque"}]},
+        )
+        mock_provider.can_resume_conversation_state.return_value = True
+        mock_provider.estimate_prompt_tokens.return_value = (200, "test")
+        mock_provider.chat_stream_with_retry = AsyncMock(side_effect=[
+            LLMResponse(
+                content="Final answer.",
+                usage=LLMUsage.reported(input_tokens=3950, output_tokens=20),
+                provider_state=compacted_state,
+                provider_compaction_applied=True,
+                provider_compaction_state=compacted_state,
+                provider_compaction_scope="current_request",
+            ),
+            LLMResponse(content="Native summary."),
+            LLMResponse(content="Idle summary."),
+        ])
+        loop = loop_factory(provider=mock_provider)
+        try:
+            loop.set_runtime_context_window(4096)
+            await loop.process_direct("trigger native compaction", session_key="cli:native-turn")
+            saved = await loop.sessions.state.get("cli:native-turn")
+            saved_usage = LLMUsage.from_dict(saved.metadata.get("_last_usage"))
+            assert saved_usage is not None
+            assert saved_usage.input_tokens == 3950 and saved_usage.context_tokens is None
+            assert await loop.consolidator.compact_idle_session("cli:native-turn", runtime=loop.llm_runtime()) == "Idle summary."
+        finally:
+            await loop.aclose()
 
     @pytest.mark.asyncio
     async def test_idle_compaction_events_and_failure_preservation(
