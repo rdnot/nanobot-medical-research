@@ -83,14 +83,12 @@ def _agent_run_result(
     messages: list[dict],
     *,
     stop_reason: str = "completed",
-    had_injections: bool = False,
     usage: LLMUsage | None = None,
 ) -> AgentRunResult:
     return AgentRunResult(
         final_content=final_content,
         messages=messages,
         stop_reason=stop_reason,
-        had_injections=had_injections,
         usage=usage,
     )
 
@@ -524,6 +522,18 @@ def test_save_turn_runtime_context_media_redaction_summary_and_latency(tmp_path:
     assert s_sum.last_archived == 1
     assert s_sum.metadata["_last_summary"]["text"] == "Current working-memory checkpoint."
     assert [m["content"] for m in s_sum.get_history()] == ["", "full current result", "done"]
+
+
+def test_replay_checkpoint_precedes_already_persisted_input() -> None:
+    session = Session(key="test:replay", _message_offset=100, last_consolidated=100)
+    session.add_message("user", "trigger")
+    _mk_loop()._save_turn(
+        session, [*session.messages, {"role": "assistant", "content": "done"}], skip=1,
+        summary_checkpoint=SessionSummaryCheckpoint(summary="updated summary", transcript_boundary=0),
+        input_persisted_early=True,
+    )
+    assert session.last_archived == 100
+    assert [m["content"] for m in session.messages] == [SUMMARY_CONTINUATION_TEXT, "trigger", "done"]
 
 
 def test_save_turn_tool_result_integrity_and_orphan_guards() -> None:
