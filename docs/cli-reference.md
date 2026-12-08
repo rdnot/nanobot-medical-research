@@ -15,6 +15,7 @@ Use this page when you know what you want to run and need the command shape. For
 | Check readiness without calling a model | `nanobot status` | Summarizes config/workspace and validates the active provider/model configuration |
 | Send one test message | `nanobot -m "Hello!"` | First proof that install, config, provider, model, and workspace all work |
 | Chat in the terminal | `nanobot` | Interactive local chat; `nanobot agent` remains an explicit alias |
+| Use nanobot with an ACP client | `nanobot acp` | [Connect a client](#use-nanobot-with-an-acp-client) over local stdio |
 | Run the gateway directly | `nanobot gateway` | Service/ops command for WebUI, chat apps, cron, and heartbeat |
 | Deliver a local trigger | `nanobot trigger <id> "message"` | Created first with `/trigger <name>` in the target chat/session |
 | Check chat channel setup | `nanobot channels status` | Useful before starting `nanobot gateway` |
@@ -53,6 +54,24 @@ Desktop terminal credentials are short-lived WebSocket/API tokens obtained throu
 Desktop-only distributions use the narrow `nanobot-desktop-tui` entrypoint inside their existing private runtime; it is not a replacement for the full Python CLI. They must ship this engine entrypoint and a matching terminal client together. The client cache can be kept inside Desktop's data root without reading or writing the separate Python installation's config. No additional system Python is needed.
 
 ## Common Patterns
+
+### Use nanobot with an ACP client
+
+Run nanobot as a local agent in your [ACP client](https://agentclientprotocol.com/get-started/clients). Configure a model first (`nanobot onboard --wizard`), then add a local stdio agent with these settings:
+
+| Setting | Value |
+| --- | --- |
+| Name | `nanobot` |
+| Executable | `nanobot` |
+| Arguments, in order | `acp`, `--workspace`, and the absolute path to your project, each as a separate argument |
+
+Open the same project in the client. The client starts nanobot directly; no gateway or listening port is needed.
+
+Choose **nanobot** for a new agent thread. You can send text and resource links, see replies and tool status as they arrive, and cancel a turn. Each thread has its own conversation. With v2, clients can list and resume threads created by the running ACP process. Closing a thread does not delete its saved nanobot history, but a new ACP process cannot reopen that history.
+
+The project must match the launched workspace. Omit `--workspace` to use the workspace from your nanobot configuration. If the client cannot find `nanobot`, use the full executable path. By default, the client and nanobot negotiate ACP v1 or v2 Preview. To pin a version, add `--acp-version 1` or `--acp-version 2` to the agent arguments.
+
+MCP servers configured in nanobot remain available. To let a **trusted client** add its own servers for a session, start nanobot with `--allow-client-mcp`. This grants the client permission to launch MCP commands as your OS user; leave it off for clients you do not trust. Without it, turn off client-provided MCP servers for this agent. Tools run under nanobot’s configured permissions without prompting for approval in the client.
 
 ### Updating
 
@@ -134,15 +153,9 @@ Inside the native TUI, `/sessions` switches saved conversations, `/new-chat` sta
 
 ## Session Storage
 
-Session state lives in `<config-dir>/sessions/<workspace-id>/sessions.sqlite3`, outside the agent-readable workspace. Existing JSONL conversations are imported on the first startup. JSONL migration is available from 0.3.6 through 0.4.x and is removed in **0.5.0**; installations with only JSONL data must upgrade through that window before using 0.5.0.
+Model and WebUI chat history live in `<config-dir>/sessions/<workspace-id>/sessions.sqlite3`, outside the agent-readable workspace. The `webui` directory contains sidebar preferences and other saved WebUI state.
 
-After a successful import, JSONL files and their checkpoints from `<workspace>/sessions/` move to `<config-dir>/sessions/<workspace-id>/jsonl-backup/`, preserving their contents outside the agent-readable workspace. JSONL files already in the private session directory remain there. An interrupted migration resumes on startup before nanobot serves conversations; failed imports leave their source files unchanged.
-
-WebUI chat history is saved in the same session database. The gateway automatically imports old `<config-dir>/webui/*.jsonl` files and numbered JSONL files inside `<config-dir>/webui/*.segments/` directories. If old history is damaged or cannot be matched to one conversation, startup stops with an error; resolve the reported problem before restarting.
-
-The old WebUI history files remain unchanged as backups. Imported chats deleted after the upgrade stay deleted on restart. Keep the `webui` directory: it still contains sidebar preferences and other saved WebUI state.
-
-Before changing versions, stop all nanobot instances using the same config directory and back up that entire directory and the workspace together. Copying only `sessions.sqlite3` while nanobot is running can miss recent messages. To downgrade, restore a complete pre-upgrade backup compatible with the older release. Older releases cannot read newly saved WebUI history; do not combine the current session database with old WebUI history files.
+Before changing versions, stop all nanobot instances using the same config directory and back up that entire directory and the workspace together. Copying only `sessions.sqlite3` while nanobot is running can miss recent messages. To downgrade, restore a complete pre-upgrade backup compatible with the older release.
 
 Interactive mode uses nanobot's native TypeScript terminal UI. It talks to the same local gateway as the WebUI, so streaming, tool progress, and WebSocket sessions share one protocol instead of maintaining a second agent loop. If no gateway is running, either client starts it on demand. The TUI paints immediately while the local gateway starts, then obtains fresh bootstrap credentials and connects in the background. Exiting one TUI or WebUI launcher releases only that client; the last interactive launcher stops the on-demand gateway. A small gateway watchdog also reclaims an on-demand process if its last client crashes. `/detach` promotes the shared gateway to persistent background mode before closing the TUI, so active agent work continues without a connected client. An explicit `nanobot gateway --background` starts or promotes the gateway the same way before opening a client. `nanobot gateway restart` restarts a detached gateway without changing that lifetime; restart an attached foreground gateway in its owning terminal. `nanobot gateway stop` ends either mode.
 

@@ -422,6 +422,7 @@
     "newChat": "נושא חדש",
     "searchAria": "חיפוש",
     "searchPlaceholder": "חיפוש בתוכן שנטען",
+    "searchLimit": "הטקסט נמצא ב־{{count}} שיחות. כדאי לצמצם את החיפוש.",
     "noSearchResults": "לא נמצאו נושאים תואמים",
     "settings": "הגדרות",
     "language": {
@@ -1796,7 +1797,22 @@
       "running": "בפעולה",
       "queued": "בתור",
       "recovery": "נדרש טיפול",
-      "updated": "תשובה חדשה"
+      "updated": "תשובה חדשה",
+      "recent": "פעילות לאחרונה",
+      "viewed": "נצפו לאחרונה",
+      "general": "ללא פרויקט",
+      "groupBy": "קיבוץ לפי",
+      "groupByActive": "קיבוץ לפי: {{dimension}}",
+      "groupNone": "ללא קיבוץ",
+      "groupByStatus": "סטטוס",
+      "groupByProject": "פרויקט",
+      "filter": "סינון",
+      "filterActive": "סינון ({{count}})",
+      "status": "סטטוס",
+      "project": "פרויקט",
+      "clearFilters": "ניקוי מסננים",
+      "filteredEmpty": "אין שיחות תואמות",
+      "backToGroups": "חזרה לקבוצות"
     },
     "activity": {
       "waiting": "בהמתנה",
@@ -1885,6 +1901,7 @@
       "completed": "הושלמו: {{count}}",
       "needsReview": "לבדיקה: {{count}}"
     },
+    "responseStopped": "התגובה נעצרה",
     "compaction": {
       "reasons": {
         "idle": {

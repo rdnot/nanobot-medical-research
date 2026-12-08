@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from agent.session_helpers import make_agent_loop, save_completed_subagent
+from agent.session_helpers import make_agent_loop, run_session, save_completed_subagent
 from nanobot.agent.automation_turns import AutomationTurnCoordinator
 from nanobot.agent.loop import AgentLoop
 from nanobot.agent.session_inbox import SessionInboxes
@@ -160,7 +160,6 @@ async def test_recovery_continuation_runs_without_a_sustained_goal(
 async def test_recovery_preserves_turn_origin_until_the_next_user_turn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late_result: bool,
 ) -> None:
-    monkeypatch.setattr("nanobot.webui.history.get_webui_dir", lambda: tmp_path / "webui")
     bus = MessageBus()
     provider = MagicMock(aclose=AsyncMock())
     provider.get_default_model.return_value = "test-model"
@@ -382,6 +381,47 @@ def _recovery_loop(tmp_path, provider, sessions=None):
         turn_delivery_factory=TurnDeliveryFactory(bus, WebuiTurnRoutePolicy(sessions)),
     )
     return loop, recovery
+
+
+async def test_queued_webui_turn_resumes_long_history_with_one_full_draft(tmp_path, monkeypatch):
+    message = InboundMessage(
+        channel="websocket", sender_id="user", chat_id="long-chat", content="Continue the chat",
+        metadata={"webui": True, "webui_turn_id": "next-turn"},
+    )
+    history = [
+        {"role": role, "content": f"{role} {i}"}
+        for i in range(100) for role in ("user", "assistant")
+    ]
+    seed = SessionManager(tmp_path)
+    await seed.state.import_messages(message.session_key, history)
+    await seed.state.aclose()
+
+    provider = MagicMock(aclose=AsyncMock(), generation=GenerationSettings())
+    provider.can_resume_conversation_state.return_value = False
+    provider.chat_stream_with_retry = AsyncMock(return_value=LLMResponse(content="Chat resumed."))
+    loop, recovery = _recovery_loop(tmp_path, provider)
+    coordinator = WebuiTurnCoordinator(loop.bus, loop.sessions, recovery=recovery)
+    full_draft_sizes = []
+    draft = loop.sessions.state._draft
+
+    def track_draft(session, **kwargs):
+        if session.key == message.session_key and session.messages and kwargs.get("previous") is None:
+            full_draft_sizes.append(len(session.messages))
+        return draft(session, **kwargs)
+
+    monkeypatch.setattr(loop.sessions.state, "_draft", track_draft)
+    try:
+        with coordinator.connected():
+            await run_session(loop, message)
+        assert full_draft_sizes == [len(history)]
+        saved = loop.sessions.read_session_snapshot(message.session_key)
+        assert saved is not None
+        assert saved.messages[:-2] == history
+        assert [(row["role"], public_history_message(row)["content"]) for row in saved.messages[-2:]] == [
+            ("user", message.content), ("assistant", "Chat resumed."),
+        ]
+    finally:
+        await loop.aclose()
 
 
 @pytest.mark.parametrize(("boundary", "gateway_shutdown"), [

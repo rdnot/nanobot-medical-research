@@ -8,7 +8,7 @@ type Role = "user" | "assistant" | "tool" | "system";
  * "tools_summary" is the fork's per-turn "Tools used:" recap: a second
  * assistant message in the same turn that must render as its own bubble
  * but stay out of the activity-to-answer grouping, like "compaction". */
-type MessageKind = "message" | "trace" | "compaction" | "tools_summary";
+type MessageKind = "message" | "trace" | "compaction" | "turn_stopped" | "tools_summary";
 
 export interface UIContextCompaction extends ContextCompaction {
   contextSnapshot?: ContextSnapshot;
@@ -155,6 +155,8 @@ export interface UIMessage {
   activityKind?: "model";
   /** Context-compaction lifecycle rendered as a standalone channel notice. */
   compaction?: UIContextCompaction;
+  /** Announce a newly received stop, never one restored from history. */
+  announceStop?: true;
   /** User turn: optimistic blob URLs for preview. Replay: placeholder chips. */
   images?: UIImage[];
   media?: UIMediaAttachment[];
