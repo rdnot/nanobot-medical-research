@@ -89,12 +89,13 @@ Open a topic's menu and choose **Create group** to arrange up to four topics sid
 Selecting a pane targets the composer at that topic. Grouping only arranges panes—it does not merge topic histories. To pull context from another topic, mention it with `@`.
 
 <a id="active-conversations"></a>
+<a id="chats"></a>
 
-### Chats
+### Active topics
 
-Use **Chats** to return to a recent conversation or one that needs attention, even if it is already visible in a pane. Each row shows why it is there, such as a reply in progress or a new reply waiting. Status changes keep a conversation in place; new entries appear at the bottom. Archiving a conversation removes it from the list. When you archive the conversation you're viewing, you stay in the same split group if another pane remains. Otherwise, nanobot opens the first conversation in panel order from the same project that needs attention or has a new reply. If none needs attention or has a new reply, nanobot opens the first remaining chat in the same project, then looks in other projects. You return to Overview only when no active chats remain.
+Use **Active topics** to return to a recent conversation or one that needs attention, even if it is already visible in a pane. Each row shows why it is there, such as a reply in progress or a new reply waiting. Status changes keep a conversation in place; new entries appear at the bottom. Archiving a conversation removes it from the list. When you archive the conversation you're viewing, you stay in the same split group if another pane remains. Otherwise, nanobot opens the first conversation in panel order from the same project that needs attention or has a new reply. If none needs attention or has a new reply, nanobot opens the first remaining chat in the same project, then looks in other projects. You return to Overview only when no active chats remain.
 
-Use the **Group by** and **Filter** icon controls in the panel header when you need to organize or narrow the list. By default, chats remain ungrouped in the order they were added. Grouping by **Status** or **Project** shows each group with its count—hover or open a group on desktop to pick a chat from its cascading submenu, or tap a group on mobile to drill in and return. Chats without a project appear under **No project**. Filters work independently on both the flat list and any grouping: multiple selections within Status or Project match any selected option (union), combining Status and Project matches both (intersection), and active filters can be cleared at any time. The browser remembers your grouping choice. A fade at the bottom of the list means there are more chats below.
+Use the **Group by** and **Filter** icon controls in the panel header when you need to organize or narrow the list. By default, chats remain ungrouped in the order they were added. Grouping by **Status** or **Project** shows each group with its count—hover or open a group on desktop to pick a chat from its cascading submenu, or tap a group on mobile to drill in and return. When grouping by **Project**, standalone topics appear under **Topics**, marked with a speech bubble rather than a folder. The **Topics** group stays visible even when it is the only group. Choose **No grouping** to list topics directly. Filters work independently on both the flat list and any grouping: multiple selections within Status or Project match any selected option (union), combining Status and Project matches both (intersection), and active filters can be cleared at any time. The browser remembers your grouping choice. A fade at the bottom of the list means there are more chats below.
 
 Opening a saved conversation on your computer also adds it to the list on your phone if both are connected to the same gateway. Refreshing or switching devices preserves the order. Opening an existing entry keeps its place and renews its 8-hour **Recently viewed** window; a page refresh or an open background tab does not. Messaging has a separate 30-minute **Recently active** window. Temporary conversations stay on the device where you started them.
 
@@ -175,6 +176,16 @@ Choose **New topic → Temporary chat** when you want a throwaway conversation t
 
 > [!WARNING]
 > Temporary does not mean consequence-free. Prompts still go to your AI provider, and tools can still edit files, run commands, or call external services. Files created by tools are not automatically deleted when the chat closes.
+
+## Channel Chats
+
+In **Overview**, choose a workspace such as **WeChat**, **Feishu**, or **Telegram** to see that platform’s saved conversations. Private chats, groups, and separately recorded group threads open their own history. Accounts on the same platform share a workspace, not a conversation. Each conversation has its own title and `@handle`. If there’s no saved title, WebUI uses a preview of the conversation, or the channel name when there’s no usable preview. You can also find a conversation by `@handle` in the toolbar search.
+
+Nanobot shares the conversation history across the channel and WebUI, but each reply goes only to the place that started the turn. Replies to messages you send in WebUI stream in the browser. For messages sent from the channel, WebUI shows when the conversation is running and refreshes the history after the turn ends. **Stop** can stop work started from either place.
+
+To see which tools ran, open the reply’s message actions and select **Worked**. If there’s no reply, expand **Worked** directly in the thread. Channel history shows tool names, not arguments or raw results.
+
+Only give trusted people access to this WebUI: channel history can include group messages. Channel chats use the gateway's workspace. Start a new channel conversation in the chat app. When you continue it in WebUI, the agent can update its WebUI title without changing the name in the chat app. WebUI cannot clear or delete the original conversation.
 
 ## Channels
 

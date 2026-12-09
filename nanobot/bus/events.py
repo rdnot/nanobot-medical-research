@@ -20,6 +20,7 @@ INBOUND_META_USER_SHELL = "_user_shell"
 INBOUND_META_MODEL_OPTIONS = "_model_options"
 INBOUND_META_MODEL_CONTROL = "_model_control"
 INBOUND_META_TRIGGER_CONTROL = "_trigger_control"
+INBOUND_META_INPUT_ID = "_input_id"
 RUNTIME_CONTROL_SESSION_DISCARD = "session_discard"
 
 # Transport-provided turn correlation; the persisted spelling is retained for clients.
@@ -42,6 +43,12 @@ class InboundMessage:
     require_existing_session: bool = False
     input_role: Literal["user", "system"] | None = None
     session_generation: str | None = None  # Trusted identity assigned at session admission
+
+    def __post_init__(self) -> None:
+        raw = self.metadata.get("message_id")
+        if raw is not None and not isinstance(raw, str):
+            message_id = str(raw) if isinstance(raw, int) and not isinstance(raw, bool) else None
+            self.metadata = {**self.metadata, "message_id": message_id}
 
     @property
     def session_key(self) -> str:

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from nanobot.providers.factory import ProviderSnapshot
     from nanobot.security.workspace_access import WorkspaceSandboxStatus, WorkspaceScope
     from nanobot.session.manager import SessionManager
+    from nanobot.triggers.local_store import LocalTriggerStore
     from nanobot.utils.llm_runtime import LLMRuntime
 
 _CURRENT_REQUEST_CONTEXT: ContextVar["RequestContext | None"] = ContextVar(
@@ -108,3 +109,4 @@ class ToolContext:
     # FORK: model output budget (agents.defaults.max_tokens) for write/edit size limits.
     max_output_tokens: int | None = None
     exec_owner_key: Callable[[], str] | None = None
+    local_trigger_store: LocalTriggerStore | None = None
