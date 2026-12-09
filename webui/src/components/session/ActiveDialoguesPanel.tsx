@@ -9,6 +9,7 @@ import {
 } from "@/icons";
 import { useTranslation } from "react-i18next";
 
+import { SessionHandleLabel } from "@/components/SessionHandleLabel";
 import {
   floatingPanelClassName,
   floatingPanelEmptyClassName,
@@ -19,11 +20,13 @@ import {
   floatingPanelTitleClassName,
 } from "@/components/ui/floating-surface";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { DisclosureContent } from "@/components/ui/disclosure";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { HoverHint } from "@/components/ui/hover-hint";
 import { LoadingRing } from "@/components/ui/loading-ring";
+import { RollingNumber, SlideSwap } from "@/components/ui/motion-primitives";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useHasOpenSidebarPanel } from "@/components/ui/sidebar-panel";
 import type { ActiveDialogue } from "@/hooks/use-active-dialogues";
@@ -109,12 +112,30 @@ function StatusGlyph({ reason }: { reason: ActiveDialogue["reason"] }) {
   );
 }
 
+function ProjectGroupGlyph({ isGeneral, needsAttention = false }: { isGeneral: boolean; needsAttention?: boolean }) {
+  const Icon = isGeneral ? ConversationIcon : WorkspaceIcon;
+  return <Icon aria-hidden fill={needsAttention && !isGeneral ? "currentColor" : "none"}
+    className={cn("h-3.5 w-3.5 transition-colors", needsAttention ? "text-[#d97742] dark:text-[#ea8c55]" : "text-muted-foreground")} />;
+}
+
 function GroupIcon({ group }: { group: ActiveDialogueGroup }) {
+  const { t } = useTranslation();
+  if (group.kind === "status") {
+    return (
+      <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden>
+        <StatusSymbol reason={group.status} />
+      </span>
+    );
+  }
+  const attentionLabel = group.needsAttention ? t("chat.activePanel.recovery") : undefined;
   return (
-    <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden>
-      {group.kind === "status"
-        ? <StatusSymbol reason={group.status} />
-        : <WorkspaceIcon className={cn("h-3.5 w-3.5 text-muted-foreground", group.isGeneral && "opacity-55")} aria-hidden />}
+    <span
+      role={attentionLabel ? "img" : undefined}
+      aria-label={attentionLabel}
+      aria-hidden={attentionLabel ? undefined : true}
+      className="inline-flex h-4 w-4 shrink-0 items-center justify-center"
+    >
+      <ProjectGroupGlyph isGeneral={group.isGeneral} needsAttention={group.needsAttention} />
     </span>
   );
 }
@@ -134,10 +155,10 @@ function FilterSection({ title, options }: {
             opt.checked ? "bg-foreground/[0.05] font-medium text-foreground" : "text-foreground/80 hover:text-foreground",
           )}>
           <span aria-hidden className={cn(
-            "inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
+            "inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-[background-color,border-color,color,transform] duration-150 motion-reduce:transition-none",
             opt.checked ? "border-foreground/70 bg-foreground text-background" : "border-foreground/25 bg-transparent",
           )}>
-            {opt.checked && <Check className="h-2.5 w-2.5" aria-hidden />}
+            {opt.checked && <Check className="h-2.5 w-2.5 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-50 motion-safe:duration-150" aria-hidden />}
           </span>
           <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden>{opt.icon}</span>
           <span className="min-w-0 flex-1 truncate">{opt.label}</span>
@@ -159,7 +180,7 @@ function ToolbarControls({ controls, tabIndex, mobile = false, showGroupBy = tru
 
   const filterCount = countActiveFilters(controls.filter);
   const facets = useMemo(
-    () => getActiveDialogueFilterFacets(controls.allItems, controls.filter, t("chat.activePanel.general")),
+    () => getActiveDialogueFilterFacets(controls.allItems, controls.filter, t("chat.groups.all")),
     [controls.allItems, controls.filter, t],
   );
   const groupDim = controls.groupBy === "status" ? t("chat.activePanel.groupByStatus")
@@ -184,7 +205,7 @@ function ToolbarControls({ controls, tabIndex, mobile = false, showGroupBy = tru
                 aria-label={groupLabel} onPointerDown={(e) => e.stopPropagation()} className={cn(control, sizeClass, "relative",
                   controls.groupBy !== "none" && "bg-foreground/[0.08] text-foreground hover:bg-foreground/[0.11]")}>
                 <GroupByIcon size={13.5} aria-hidden />
-                {controls.groupBy !== "none" && <span aria-hidden className="pointer-events-none absolute right-[2px] top-[2px] h-[5px] w-[5px] rounded-full bg-foreground/75" />}
+                {controls.groupBy !== "none" && <span aria-hidden className="pointer-events-none absolute right-[2px] top-[2px] h-[5px] w-[5px] rounded-full bg-foreground/75 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-50 motion-safe:duration-150" />}
               </button>
             </DropdownMenuTrigger>
           </HoverHint>
@@ -210,7 +231,7 @@ function ToolbarControls({ controls, tabIndex, mobile = false, showGroupBy = tru
               aria-label={filterLabel} onPointerDown={(e) => e.stopPropagation()} className={cn(control, sizeClass, "relative",
                 filterCount > 0 && "bg-[#d97742]/14 text-[#b85620] hover:bg-[#d97742]/20 hover:text-[#9f4716] dark:bg-[#ea8c55]/18 dark:text-[#f29e6d] dark:hover:bg-[#ea8c55]/24 dark:hover:text-[#f7b187]")}>
               <ListFilter size={13.5} aria-hidden />
-              {filterCount > 0 && <span aria-hidden className="pointer-events-none absolute right-[2px] top-[2px] h-[5px] w-[5px] rounded-full bg-[#d97742] dark:bg-[#ea8c55]" />}
+              {filterCount > 0 && <span aria-hidden className="pointer-events-none absolute right-[2px] top-[2px] h-[5px] w-[5px] rounded-full bg-[#d97742] dark:bg-[#ea8c55] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-50 motion-safe:duration-150" />}
             </button>
           </PopoverTrigger>
         </HoverHint>
@@ -241,7 +262,7 @@ function ToolbarControls({ controls, tabIndex, mobile = false, showGroupBy = tru
               <FilterSection title={t("chat.activePanel.project")} options={facets.projectOptions.map((o) => ({
                 id: o.key || "__general__", label: o.label, count: o.count,
                 checked: controls.filter.projects.includes(o.key),
-                icon: <WorkspaceIcon className={cn("h-3.5 w-3.5 text-muted-foreground", o.isGeneral && "opacity-55")} aria-hidden />,
+                icon: <ProjectGroupGlyph isGeneral={o.isGeneral} />,
                 onToggle: () => controls.toggleProject(o.key),
               }))} />
             </div>
@@ -364,9 +385,9 @@ function GroupCascadingRow({
         }}
       >
         {child.handle ? (
-          <span className="max-w-20 shrink-0 truncate font-mono text-[11px] font-normal text-muted-foreground/60">
+          <SessionHandleLabel id={child.handle.id} className="max-w-20 shrink-0 truncate font-mono text-[11px] font-normal">
             @{child.handle.name}
-          </span>
+          </SessionHandleLabel>
         ) : null}
         <span className="min-w-0 flex-1 truncate">{child.title}</span>
         <StatusGlyph reason={child.reason} />
@@ -411,11 +432,9 @@ function GroupCascadingRow({
             <ChevronRight className={cn("h-3.5 w-3.5 transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")} aria-hidden />
           </button>
         </div>
-        {open ? (
-          <div className="mt-0.5 mb-1 ml-3.5 space-y-0.5 pl-2">
-            {entry.items.map(renderChildButton)}
-          </div>
-        ) : null}
+        <DisclosureContent open={open} className="mt-0.5 mb-1 ml-3.5 space-y-0.5 pl-2">
+          {entry.items.map(renderChildButton)}
+        </DisclosureContent>
       </li>
     );
   }
@@ -458,15 +477,19 @@ function GroupCascadingRow({
               >
                 {entry.title}
               </span>
-              <span className={cn("flex min-w-0 items-center gap-1.5 text-[11.5px] leading-[1.3] text-muted-foreground/65", metaEmphasis)}>
-                <Columns2 className="h-3 w-3 shrink-0" aria-hidden />
-                <span className="shrink-0">{paneCountLabel}</span>
-                {anchor.handle ? <span className="min-w-0 truncate">@{anchor.handle.name}</span> : null}
+              <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-[1.3] text-muted-foreground/65">
+                <Columns2 className={cn("h-3 w-3 shrink-0", metaEmphasis)} aria-hidden />
+                <span className={cn("shrink-0", metaEmphasis)}>{paneCountLabel}</span>
+                {anchor.handle ? (
+                  <SessionHandleLabel id={anchor.handle.id} className="min-w-0 truncate font-normal">
+                    @{anchor.handle.name}
+                  </SessionHandleLabel>
+                ) : null}
               </span>
             </span>
             <span className="flex shrink-0 items-center gap-1">
               <StatusGlyph reason={entry.reason} />
-              <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/65" aria-hidden />
+              <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/65 transition-transform duration-150 [transition-timing-function:cubic-bezier(0.22,1,0.36,1)] motion-safe:group-hover/row:translate-x-0.5 motion-reduce:transition-none" aria-hidden />
             </span>
           </button>
         </PopoverTrigger>
@@ -556,10 +579,10 @@ function PanelEntries({
               {title}
             </span>
             {hasMeta && (
-              <span className={cn("flex min-w-0 items-center gap-2 text-[11.5px] leading-[1.3] text-muted-foreground/65", metaEmphasis)}>
-                {inSplit && <Columns2 className="h-3 w-3 shrink-0" aria-hidden />}
-                {!hideProject && projectName && <span className="min-w-0 truncate">{projectName}</span>}
-                {handle && <span className="shrink-0">@{handle.name}</span>}
+              <span className="flex min-w-0 items-center gap-2 text-[11.5px] leading-[1.3] text-muted-foreground/65">
+                {inSplit && <Columns2 className={cn("h-3 w-3 shrink-0", metaEmphasis)} aria-hidden />}
+                {!hideProject && projectName && <span className={cn("min-w-0 truncate", metaEmphasis)}>{projectName}</span>}
+                {handle && <SessionHandleLabel id={handle.id} className="shrink-0 font-normal">@{handle.name}</SessionHandleLabel>}
               </span>
             )}
           </span>
@@ -576,7 +599,7 @@ function GroupRowSummary({ group }: { group: ActiveDialogueGroup }) {
     <span className="min-w-0 flex-1 truncate">{group.label}</span>
     <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{group.items.length}</span>
     <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden>
-      <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/65" aria-hidden />
+      <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/65 transition-transform duration-150 [transition-timing-function:cubic-bezier(0.22,1,0.36,1)] motion-safe:group-hover/row:translate-x-0.5 motion-reduce:transition-none" aria-hidden />
     </span>
   </>;
 }
@@ -753,8 +776,9 @@ function DimensionGroupCascadingRow({
           <button ref={triggerBtnRef} type="button" tabIndex={tabIndex} aria-haspopup="menu" aria-expanded={open}
             data-testid={`active-dialogue-dimension-group-${group.id}`}
             data-pane-state={hasActive ? "active" : hasVisible ? "visible" : undefined}
+            data-needs-attention={group.kind === "project" && group.needsAttention ? "true" : undefined}
             className={cn(
-              floatingPanelRowClassName, alignedToGrip ? "gap-2 px-1" : "gap-2 px-0 ps-2.5 pe-1",
+              floatingPanelRowClassName, "group/row", alignedToGrip ? "gap-2 px-1" : "gap-2 px-0 ps-2.5 pe-1",
               hasActive ? "bg-foreground/[0.06] font-medium text-foreground" : "text-foreground/85 hover:text-foreground",
               open && !hasActive && "bg-foreground/[0.05] text-foreground",
             )}
@@ -836,8 +860,9 @@ function PanelList({ controls, mobileGroupId, onSelectMobileGroup, alignedToGrip
             <li key={group.id}>
               <button type="button" data-testid={`active-dialogue-mobile-group-${group.id}`}
                 data-pane-state={hasActive ? "active" : hasVisible ? "visible" : undefined}
+                data-needs-attention={group.kind === "project" && group.needsAttention ? "true" : undefined}
                 onClick={() => onSelectMobileGroup?.(group.id)}
-                className={cn(floatingPanelRowClassName, "min-h-11 gap-2",
+                className={cn(floatingPanelRowClassName, "group/row min-h-11 gap-2",
                   hasActive ? "bg-foreground/[0.06] font-medium text-foreground" : "text-foreground/85 hover:text-foreground")}>
                 <GroupRowSummary group={group} />
               </button>
@@ -953,7 +978,7 @@ export function ActiveDialoguesPanel({ items, activeKey, visibleKeys, allowAutoP
     return new Set(Array.from(counts).filter(([, n]) => n >= 2).map(([k]) => k));
   }, [items]);
   const groups = useMemo(() => (prefs.groupBy === "none" ? [] : buildActiveDialogueGroups(filteredItems, prefs.groupBy, {
-    statusLabel: (status) => t(`chat.activePanel.${status}`), generalLabel: t("chat.activePanel.general"),
+    statusLabel: (status) => t(`chat.activePanel.${status}`), generalLabel: t("chat.groups.all"),
   })), [filteredItems, prefs.groupBy, t]);
 
   useEffect(() => {
@@ -1006,9 +1031,13 @@ export function ActiveDialoguesPanel({ items, activeKey, visibleKeys, allowAutoP
     : "bg-foreground/45 dark:bg-foreground/50";
   const trigger = <button type="button" ref={triggerRef} data-testid="live-pulse-trigger" aria-label={count}
     className="liquid-glass-capsule host-no-drag inline-flex h-9 items-center gap-1.5 rounded-full ps-2.5 pe-3 text-[12px] font-medium leading-[1.25] text-foreground/80 transition-colors duration-150 hover:text-foreground data-[state=open]:text-foreground lg:ps-3 lg:pe-4">
-    <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
-    <span className={cn("tabular-nums", !mobile && "lg:hidden")}>{items.length}</span>
-    {!mobile && <span className="hidden max-w-[14rem] truncate tabular-nums lg:inline">{count}</span>}
+    <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-200 motion-reduce:transition-none", dot)} />
+    <RollingNumber value={items.length} className={cn(!mobile && "lg:hidden")} />
+    {!mobile && (
+      <span className="hidden max-w-[14rem] truncate tabular-nums lg:inline">
+        <RollingNumber value={count} numericValue={items.length} />
+      </span>
+    )}
   </button>;
 
   // Explicit tab stops keep the desktop popover's actions reachable in WebKit.
@@ -1052,7 +1081,15 @@ export function ActiveDialoguesPanel({ items, activeKey, visibleKeys, allowAutoP
               </>
             )}
           </header>
-          {list}
+          <div className="min-h-0 overflow-x-hidden">
+            <SlideSwap
+              contentKey={mobileGroupId ?? "root"}
+              direction={mobileGroupId ? 1 : -1}
+              className="flex min-h-0 flex-col"
+            >
+              {list}
+            </SlideSwap>
+          </div>
         </DialogContent>
       </Dialog>
     );

@@ -1,20 +1,24 @@
-import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
+import { sessionHandleColor } from "../src/lib/session-handle";
 import type { ActiveDialogueRow } from "../src/lib/types";
 
 // This test serves its session history through Playwright routes, not the service worker.
 test.use({ serviceWorkers: "block" });
 
 const titles = ["Review release notes", "Check browser layout", "Update the guide"];
+const channelKey = "telegram:123:topic:5", channelAlias = "channel.dGVsZWdyYW06MTIzOnRvcGljOjU";
 
 type SeedSession = {
   title: string;
+  channel?: boolean;
   project?: { path: string; name: string };
   handle?: string;
   row?: Partial<ActiveDialogueRow>;
+  reply?: string;
 };
 
 // Use the application shell, not a panel fixture: a visible running topic must count too.
-async function openChats(page: Page, width = 1440, sessionTitles: readonly (string | SeedSession)[] = titles) {
+async function openActiveTopics(page: Page, width = 1440, sessionTitles: readonly (string | SeedSession)[] = titles, split = false) {
   await page.setViewportSize({ width, height: 800 });
   await page.addInitScript(() => localStorage.setItem("nanobot.locale", "en"));
   const sessions = sessionTitles.map((entry, i) => {
@@ -26,7 +30,8 @@ async function openChats(page: Page, width = 1440, sessionTitles: readonly (stri
       }
       : entry;
     return {
-      key: `websocket:topic-${i}`,
+      key: spec.channel ? channelKey : `websocket:topic-${i}`,
+      ...(spec.channel ? { kind: "channel", chat_id: channelAlias } : {}),
       title: spec.title,
       workspace_scope: spec.project ? { project_path: spec.project.path, project_name: spec.project.name } : undefined,
       handle: spec.handle ? { id: `handle_${String(i + 1).padStart(32, "0")}`, name: spec.handle } : null,
@@ -34,6 +39,7 @@ async function openChats(page: Page, width = 1440, sessionTitles: readonly (stri
       updated_at: "2025-01-02T10:05:00Z",
       preview: spec.title,
       seedRow: spec.row,
+      reply: spec.reply,
     };
   });
   await page.route("**/webui/bootstrap*", route => route.fulfill({ json: {
@@ -47,23 +53,31 @@ async function openChats(page: Page, width = 1440, sessionTitles: readonly (stri
       ? { keys: sessions.map(s => s.key) } : { sessions: url.searchParams.get("archived") === "true" ? [] : sessions } });
     if (url.pathname.endsWith("/webui-thread")) {
       const key = decodeURIComponent(url.pathname.split("/")[3]);
-      const chatId = key.slice("websocket:".length);
+      const chatId = key === channelKey ? channelAlias : key.slice("websocket:".length);
+      const reply = sessions.find(s => s.key === key)?.reply ?? `Saved reply for ${key}`;
       return route.fulfill({ json: { schemaVersion: 3, projection: "events", events: [
-        { event: "message", chat_id: chatId, projection_id: "reply", turn_id: "turn-1", text: `Saved reply for ${key}` },
+        { event: "message", chat_id: chatId, projection_id: "reply", turn_id: "turn-1", text: reply },
         { event: "turn_end", chat_id: chatId, projection_id: "reply:complete", turn_id: "turn-1",
           usage: { context_tokens: 12_000, prompt_tokens: 12_000 }, context_window_tokens: 128_000 },
       ] } });
     }
-    if (url.pathname === "/api/webui/sidebar-state") return route.fulfill({ json: {} });
+    if (url.pathname === "/api/webui/sidebar-state") return route.fulfill({ json: split ? {
+      workbench: { version: 1, tabs: { [`tab:${sessions[0].key}`]: {
+        explicit: true, title: "Split tab", paneKeys: [sessions[0].key, sessions[1].key], layout: "columns",
+      } } },
+    } : {} });
     return route.fulfill({ status: 404, json: {} });
   });
   let socket: WebSocketRoute;
+  const commands: unknown[] = [];
   const rows: ActiveDialogueRow[] = [];
   const snapshot = () => JSON.stringify({ event: "active_dialogues", rows });
   await page.routeWebSocket("**/active-dialogues-events*", ws => {
     socket = ws;
     ws.onMessage(raw => {
-      if (JSON.parse(String(raw)).type === "get_active_dialogues") ws.send(snapshot());
+      const command = JSON.parse(String(raw));
+      commands.push(command);
+      if (command.type === "get_active_dialogues") ws.send(snapshot());
     });
   });
   await page.goto("/#/chat/websocket%3Atopic-0");
@@ -85,12 +99,12 @@ async function openChats(page: Page, width = 1440, sessionTitles: readonly (stri
     socket.send(snapshot());
   };
   start(0); start(1);
-  return start;
+  return { start, commands };
 }
 
 test("keeps a movable desktop list while switching conversations; mobile uses a bottom sheet", async ({ page }) => {
-  const start = await openChats(page, 1440);
-  const trigger = (count: number) => page.getByRole("button", { name: `Chats: ${count}` });
+  const { start, commands } = await openActiveTopics(page, 1440, [titles[0], { title: "Telegram", handle: "cats", channel: true }, titles[2]]);
+  const trigger = (count: number) => page.getByRole("button", { name: `Active topics: ${count}` });
   const unpin = page.getByRole("button", { name: "Unpin panel" });
   await unpin.hover();
   await expect(page.getByRole("tooltip", { name: "Unpin panel" })).toBeVisible();
@@ -99,7 +113,7 @@ test("keeps a movable desktop list while switching conversations; mobile uses a 
   const composer = page.getByRole("textbox", { name: "Message Review release notes" });
   await composer.focus();
   await trigger(2).hover();
-  const popover = page.getByRole("dialog", { name: "Chats" });
+  const popover = page.getByRole("dialog", { name: "Active topics" });
   const anchor = (await trigger(2).boundingBox())!;
   await expect.poll(async () => (await popover.boundingBox())?.x).toBeCloseTo(anchor.x, 0);
   await page.mouse.move(20, 400);
@@ -108,9 +122,9 @@ test("keeps a movable desktop list while switching conversations; mobile uses a 
   await trigger(2).hover();
   await expect(popover).toBeVisible();
   await page.mouse.move(anchor.x + anchor.width / 2, anchor.y + anchor.height + 4);
-  await popover.getByRole("button", { name: /^Check browser layout @layout Running$/ }).click();
-  await expect(page).toHaveURL(/topic-1$/);
-  await expect(page.getByText("Saved reply for websocket:topic-1", { exact: true })).toBeVisible();
+  await popover.getByRole("button", { name: /^Telegram Telegram @cats Running$/ }).click();
+  await expect(page).toHaveURL(new RegExp(`${encodeURIComponent(channelKey)}$`));
+  await expect(page.getByText(`Saved reply for ${channelKey}`, { exact: true })).toBeVisible();
   await expect(popover).toBeHidden();
   await trigger(2).focus();
   await page.keyboard.press("Enter");
@@ -121,12 +135,12 @@ test("keeps a movable desktop list while switching conversations; mobile uses a 
   await expect(popover).toBeHidden();
   await expect(trigger(2)).toBeFocused();
   await trigger(2).click();
-  await expect(popover.getByText("Chats", { exact: true })).toBeVisible();
+  await expect(popover.getByText("Active topics", { exact: true })).toBeVisible();
   const pin = page.getByRole("button", { name: "Pin panel" });
   await pin.hover();
   await expect(page.getByRole("tooltip", { name: "Pin panel" })).toBeVisible();
   await pin.click();
-  await expect(page.getByRole("region", { name: "Chats" }).getByText("Chats", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Active topics" }).getByText("Active topics", { exact: true })).toBeVisible();
   const grip = page.getByRole("button", { name: "Move panel" });
   await expect(grip).toBeFocused();
   await expect(page.getByRole("tooltip", { name: "Move panel" })).toBeVisible();
@@ -139,10 +153,10 @@ test("keeps a movable desktop list while switching conversations; mobile uses a 
   expect(moved.x).toBeLessThan(before.x - 100);
   expect(moved.y).toBeGreaterThan(before.y + 90);
   start(2);
-  const panelRows = page.getByRole("region", { name: "Chats" }).getByRole("listitem");
+  const panelRows = page.getByRole("region", { name: "Active topics" }).getByRole("listitem");
   await expect(panelRows.last()).toContainText(titles[2]);
   await expect(page.getByTestId("live-pulse-trigger")).toHaveCount(0);
-  const row = page.getByRole("button", { name: /^Check browser layout @layout Running$/ });
+  const row = page.getByRole("button", { name: /^Telegram Telegram @cats Running$/ });
   const logo = page.getByTestId("topbar-overview-button");
   const chatLogo = (await logo.boundingBox())!;
   await page.getByRole("button", { name: "Switch host" }).click();
@@ -152,15 +166,19 @@ test("keeps a movable desktop list while switching conversations; mobile uses a 
   await expect(grip).toBeVisible();
   expect(await grip.boundingBox()).toEqual(moved);
   await row.click();
-  await expect(page.getByRole("textbox", { name: "Message Check browser layout" })).toBeVisible();
-  await expect(page).toHaveURL(/topic-1$/);
+  await expect(page.getByRole("textbox", { name: "Message input" })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`${encodeURIComponent(channelKey)}$`));
+  await expect.poll(() => commands).toEqual(expect.arrayContaining([
+    { type: "attach", chat_id: channelAlias },
+    { type: "update_active_dialogue", key: channelKey, viewed: true, unread: false },
+  ]));
   await expect(grip).toBeVisible();
   await page.setViewportSize({ width: 390, height: 800 });
   await expect(grip).toHaveCount(0);
   await trigger(3).click();
-  const mobileSheet = page.getByRole("dialog", { name: "Chats" });
+  const mobileSheet = page.getByRole("dialog", { name: "Active topics" });
   await expect(mobileSheet).toBeVisible();
-  await expect(mobileSheet.getByRole("heading", { name: "Chats" })).toBeVisible();
+  await expect(mobileSheet.getByRole("heading", { name: "Active topics" })).toBeVisible();
   await expect.poll(async () => {
     const bounds = await mobileSheet.boundingBox();
     return bounds ? bounds.y + bounds.height : 0;
@@ -176,9 +194,47 @@ test("keeps a movable desktop list while switching conversations; mobile uses a 
   expect((await grip.boundingBox())!.y).toBeCloseTo(moved.y, 0);
 });
 
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`shows each session's handle color in Active topics and the session menu (${colorScheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    const { start } = await openActiveTopics(page, 1440, [
+      { title: titles[0], handle: "notes" },
+      { title: titles[1], handle: "layout" },
+      { title: titles[2], handle: "docs" },
+    ], true);
+    start(2);
+
+    async function expectHandleColor(surface: Locator, i: number, name: string) {
+      const color = await page.evaluate(value => {
+        const reference = document.body.appendChild(document.createElement("span"));
+        reference.style.color = value;
+        const resolved = getComputedStyle(reference).color;
+        reference.remove();
+        return resolved;
+      }, sessionHandleColor(`handle_${String(i).padStart(32, "0")}`));
+      await expect(surface.getByText(`@${name}`, { exact: true })).toHaveCSS("color", color);
+    }
+
+    await page.getByRole("button", { name: "Active topics: 3" }).click();
+    const panel = page.getByRole("dialog", { name: "Active topics" });
+    const splitRow = panel.getByTestId("active-dialogue-group-tab:websocket:topic-0");
+    await expectHandleColor(panel, 3, "docs");
+    await expectHandleColor(splitRow, 1, "notes");
+    await splitRow.hover();
+    const panes = page.getByTestId("active-dialogue-group-menu-tab:websocket:topic-0");
+    await expectHandleColor(panes, 1, "notes");
+    await expectHandleColor(panes, 2, "layout");
+
+    await page.getByTestId("topbar-session-switcher").press("ArrowDown");
+    const menu = page.getByTestId("topbar-session-switcher-popover");
+    await expectHandleColor(menu, 2, "layout");
+    await expectHandleColor(menu, 3, "docs");
+  });
+}
+
 test("yields automatic pinning on constrained views, narrow desktop, and open Context Inspector while honoring explicit Pin", async ({ page }) => {
-  await openChats(page, 1440);
-  const floatingPanel = page.getByRole("region", { name: "Chats" });
+  await openActiveTopics(page, 1440);
+  const floatingPanel = page.getByRole("region", { name: "Active topics" });
   const trigger = page.getByTestId("live-pulse-trigger");
   await expect(floatingPanel).toBeVisible();
 
@@ -206,7 +262,7 @@ test("yields automatic pinning on constrained views, narrow desktop, and open Co
 
   // Narrow half-screen desktop yields the automatic panel even in Chat.
   await trigger.click();
-  await page.getByRole("dialog", { name: "Chats" }).getByRole("button", { name: /^Review release notes/ }).click();
+  await page.getByRole("dialog", { name: "Active topics" }).getByRole("button", { name: /^Review release notes/ }).click();
   await expect(floatingPanel).toBeVisible();
   await page.setViewportSize({ width: 900, height: 800 });
   await expect(floatingPanel).toHaveCount(0);
@@ -222,11 +278,11 @@ test("yields automatic pinning on constrained views, narrow desktop, and open Co
   await expect(floatingPanel).toBeVisible();
 });
 
-test("fades the bottom edge only while more chats are below it", async ({ page }) => {
+test("fades the bottom edge only while more topics are below it", async ({ page }) => {
   const names = [...titles, ...Array.from({ length: 12 }, (_, i) => `Chat ${i + 4}`)];
-  const start = await openChats(page, 1280, names);
-  await page.getByRole("button", { name: "Chats: 2" }).click();
-  const panel = page.getByRole("dialog", { name: "Chats" });
+  const { start } = await openActiveTopics(page, 1280, names);
+  await page.getByRole("button", { name: "Active topics: 2" }).click();
+  const panel = page.getByRole("dialog", { name: "Active topics" });
   const list = panel.getByRole("list").first();
   const footer = panel.getByRole("button", { name: "View all" });
   await expect(list).toHaveCSS("mask-image", "none");
@@ -250,6 +306,22 @@ test("fades the bottom edge only while more chats are below it", async ({ page }
   await expect(list).toHaveCSS("mask-image", "none");
 });
 
+test("keeps standalone topics grouped when Project grouping is restored", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("nanobot-webui.active-dialogues-panel", JSON.stringify({ groupBy: "project" })));
+  await openActiveTopics(page, 390, [{ title: "Release checks" }, { title: "Loose note" }]);
+
+  await page.getByRole("button", { name: "Active topics: 2", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Active topics" });
+  await expect(sheet.getByRole("button", { name: "Group by: Project", exact: true })).toBeVisible();
+  await expect(sheet.getByRole("button", { name: /^Release checks/ })).toHaveCount(0);
+  await sheet.getByRole("button", { name: "Topics 2", exact: true }).click();
+  await expect(sheet.getByRole("button", { name: /^Release checks/ })).toBeVisible();
+  await sheet.getByRole("button", { name: /^Loose note/ }).click();
+  await expect(page).toHaveURL(/websocket%3Atopic-1$/);
+  await expect(page.getByText("Saved reply for websocket:topic-1", { exact: true })).toBeVisible();
+  await expect(sheet).toBeHidden();
+});
+
 test("combines Group by and Filter across dimensions with desktop cascading submenus, edge collision, and mobile drill-down", async ({ page }) => {
   const future = Date.now() + 8 * 3600_000;
   const seed: SeedSession[] = [
@@ -259,10 +331,10 @@ test("combines Group by and Filter across dimensions with desktop cascading subm
     { title: "Docs sweep", project: { path: "/demo/cedar", name: "Cedar" }, handle: "cedar-1", row: { running: false, active_until_ms: future } },
     { title: "Loose note", handle: "inbox-1", row: { running: false, viewed_until_ms: future } },
   ];
-  const start = await openChats(page, 1440, seed);
+  const { start } = await openActiveTopics(page, 1440, seed);
   start(2); start(3); start(4);
 
-  const panel = page.getByRole("region", { name: "Chats" });
+  const panel = page.getByRole("region", { name: "Active topics" });
   const groupBtn = panel.getByTestId("active-dialogues-group-trigger");
   const filterBtn = panel.getByTestId("active-dialogues-filter-trigger");
   const filterMenu = page.getByTestId("active-dialogues-filter-menu");
@@ -273,7 +345,7 @@ test("combines Group by and Filter across dimensions with desktop cascading subm
 
   // Compact toolbar row keeps Group by and Filter between title and Unpin.
   const [titleBox, groupBox, filterBox, unpinBox] = (await Promise.all([
-    panel.getByText("Chats", { exact: true }).boundingBox(),
+    panel.getByText("Active topics", { exact: true }).boundingBox(),
     groupBtn.boundingBox(),
     filterBtn.boundingBox(),
     panel.getByRole("button", { name: "Unpin panel" }).boundingBox(),
@@ -285,7 +357,7 @@ test("combines Group by and Filter across dimensions with desktop cascading subm
 
   // Direction 1: Group by Project + Filter by Status ("New reply").
   await selectGroup(panel, "Project");
-  for (const name of [/Atlas 2/, /Beacon 1/, /Cedar 1/, /No project 1/]) {
+  for (const name of [/Atlas 2/, /Beacon 1/, /Cedar 1/, /Topics 1/]) {
     await expect(panel.getByRole("button", { name })).toBeVisible();
   }
   await filterBtn.click();
@@ -299,7 +371,7 @@ test("combines Group by and Filter across dimensions with desktop cascading subm
   await expect(panel.getByRole("button", { name: /Atlas 1/ })).toBeVisible();
   await expect(panel.getByRole("button", { name: /Beacon 1/ })).toBeVisible();
   await expect(panel.getByRole("button", { name: /Cedar/ })).toHaveCount(0);
-  await expect(panel.getByRole("button", { name: /No project/ })).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: /Topics/ })).toHaveCount(0);
 
   // Hover Beacon on right-docked panel: submenu flips left within viewport and opens topic-1 (not Atlas's topic-0).
   await panel.getByRole("button", { name: /Beacon 1/ }).hover();
@@ -311,13 +383,13 @@ test("combines Group by and Filter across dimensions with desktop cascading subm
   await beaconMenu.getByRole("button", { name: /Release checks/ }).click();
   await expect(page).toHaveURL(/topic-1$/);
 
-  // Direction 2 (reverse): Group by Status + Filter by Project (Atlas OR No project).
+  // Direction 2 (reverse): Group by Status + Filter by Project (Atlas OR Topics).
   await selectGroup(panel, "Status");
   await filterBtn.click();
   await filterMenu.getByRole("button", { name: "Clear filters" }).click();
   const projectGroup = filterMenu.getByRole("group", { name: "Project" });
   await projectGroup.getByRole("checkbox", { name: /Atlas/ }).click();
-  await projectGroup.getByRole("checkbox", { name: /No project/ }).click();
+  await projectGroup.getByRole("checkbox", { name: /Topics/ }).click();
   await page.keyboard.press("Escape");
 
   for (const name of [/Needs attention 1/, /New reply 1/, /Recently viewed 1/]) {
@@ -332,14 +404,14 @@ test("combines Group by and Filter across dimensions with desktop cascading subm
   await filterBtn.click();
   await filterMenu.getByRole("group", { name: "Status" }).getByRole("checkbox", { name: /Recently active/ }).click();
   await page.keyboard.press("Escape");
-  await expect(panel.getByText("No matching chats")).toBeVisible();
+  await expect(panel.getByText("No matching active topics")).toBeVisible();
   await panel.getByRole("button", { name: "Clear filters" }).click();
   await expect(filterBtn).not.toHaveAttribute("data-active");
 
   // Mobile touch layered drill-down and return.
   await page.setViewportSize({ width: 390, height: 800 });
   await page.getByTestId("live-pulse-trigger").click();
-  const sheet = page.getByRole("dialog", { name: "Chats" });
+  const sheet = page.getByRole("dialog", { name: "Active topics" });
   await selectGroup(sheet, "Project");
   await sheet.getByRole("button", { name: /Atlas 2/ }).click();
   await expect(sheet.getByTestId("active-dialogues-mobile-back")).toBeVisible();
@@ -362,10 +434,10 @@ test("keeps a cascading group submenu open along diagonal pointer paths across s
     { title: "Cedar check", project: { path: "/demo/cedar", name: "Cedar" }, handle: "c1", row: viewed },
     { title: "Loose note", handle: "i1", row: viewed },
   ];
-  const start = await openChats(page, 1440, seed);
+  const { start } = await openActiveTopics(page, 1440, seed);
   for (let i = 2; i < seed.length; i++) start(i);
 
-  const panel = page.getByRole("region", { name: "Chats" });
+  const panel = page.getByRole("region", { name: "Active topics" });
   const beaconMenu = page.getByTestId("active-dialogue-dimension-menu-project:/demo/beacon");
   await panel.getByTestId("active-dialogues-group-trigger").click();
   await page.getByTestId("active-dialogues-group-menu").getByRole("menuitemradio", { name: "Project" }).click();
@@ -391,7 +463,7 @@ test("keeps a cascading group submenu open along diagonal pointer paths across s
   const groupMenu = page.getByTestId("active-dialogues-group-menu");
   await expect(groupMenu).toBeVisible();
   await expect(beaconMenu).toHaveCount(0);
-  const looseBox = (await panel.getByRole("button", { name: /No project 1/ }).boundingBox())!;
+  const looseBox = (await panel.getByRole("button", { name: /Topics 1/ }).boundingBox())!;
   await page.mouse.move(looseBox.x + looseBox.width - 12, looseBox.y + looseBox.height / 2);
   await expect(page.locator("[data-active-dialogue-submenu][data-testid^='active-dialogue-dimension-menu-']")).toHaveCount(0);
   await page.mouse.click(looseBox.x + looseBox.width - 12, looseBox.y + looseBox.height / 2);
@@ -407,10 +479,10 @@ test("keeps a cascading group submenu open along diagonal pointer paths across s
   await sweepToBottom("right", 0.3);
 });
 
-test("only an explicitly opened chat list takes keyboard focus", async ({ page }) => {
-  await openChats(page, 1280);
-  const trigger = page.getByRole("button", { name: "Chats: 2" });
-  const list = page.getByRole("dialog", { name: "Chats" });
+test("only an explicitly opened Active topics list takes keyboard focus", async ({ page }) => {
+  await openActiveTopics(page, 1280);
+  const trigger = page.getByRole("button", { name: "Active topics: 2" });
+  const list = page.getByRole("dialog", { name: "Active topics" });
   const composer = page.getByRole("textbox", { name: "Message Review release notes" });
 
   await composer.fill("Unsent");
@@ -450,4 +522,177 @@ test("only an explicitly opened chat list takes keyboard focus", async ({ page }
   await expect(list).toHaveAttribute("data-state", "closed");
   await page.keyboard.press("Enter");
   await expect(list).toBeFocused();
+});
+
+async function minPatchLuma(page: Page, clip: { x: number; y: number; width: number; height: number }): Promise<number> {
+  const png = await page.screenshot({ clip });
+  return page.evaluate(async (base64) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${base64}`;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = img.width;
+    canvas.height = img.height;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    let min = 255;
+    for (let i = 0; i < data.length; i += 4) {
+      const luma = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+      if (luma < min) min = luma;
+    }
+    return Math.round(min);
+  }, png.toString("base64"));
+}
+
+test("keeps pinned liquid glass above underlying pane text throughout session and view transitions", async ({ page }) => {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: "no-preference" }] });
+  const denseBlock = Array.from({ length: 14 }, () => "**████████████████████████████████████████████████**").join("\n\n");
+  await openActiveTopics(page, 1440, [
+    { title: "Review release notes", handle: "notes", reply: "Short starter note." },
+    { title: "Check browser layout", handle: "layout", reply: denseBlock },
+  ]);
+
+  const panel = page.getByRole("region", { name: "Active topics" });
+  const grip = panel.getByRole("button", { name: "Move panel" });
+  const viewAll = panel.getByRole("button", { name: "View all" });
+  const topic0Btn = panel.getByRole("button", { name: /^Review release notes/ });
+  const topic1Btn = panel.getByRole("button", { name: /^Check browser layout/ });
+
+  // Switch to topic-1 once so we can place the pinned glass panel squarely over its dense dark text.
+  await topic1Btn.click();
+  await expect(page).toHaveURL(/topic-1$/);
+  await expect(page.locator(".thread-message-viewport")).toContainText("████");
+  await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-session-transition"))).toBe(false);
+
+  const msgBox = (await page.locator(".thread-message-viewport strong").nth(4).boundingBox())!;
+  const gripBox = (await grip.boundingBox())!;
+  const viewAllBox = (await viewAll.boundingBox())!;
+  const dx = (msgBox.x + 80) - (viewAllBox.x + viewAllBox.width - 55);
+  const dy = (msgBox.y + msgBox.height / 2) - (viewAllBox.y + viewAllBox.height / 2);
+  await page.mouse.move(gripBox.x + gripBox.width / 2, gripBox.y + gripBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(gripBox.x + gripBox.width / 2 + dx, gripBox.y + gripBox.height / 2 + dy, { steps: 6 });
+  await page.mouse.up();
+
+  // Sample the right half of the "View all" footer row: pure translucent glass with no panel text, directly over topic-1's dark text.
+  const settledFooter = (await viewAll.boundingBox())!;
+  const glassClip = {
+    x: Math.round(settledFooter.x + settledFooter.width - 70),
+    y: Math.round(settledFooter.y + 4),
+    width: 56,
+    height: Math.max(12, Math.round(settledFooter.height - 8)),
+  };
+
+  // Settled state: light liquid glass (56% white veil + blur) softens dark ink behind it to >= 140 luma.
+  const settledLuma = await minPatchLuma(page, glassClip);
+  expect(settledLuma).toBeGreaterThanOrEqual(140);
+
+  // Switch back to topic-0, then capture mid-transition while switching into topic-1.
+  await topic0Btn.click();
+  await expect(page).toHaveURL(/topic-0$/);
+  await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-session-transition"))).toBe(false);
+
+  await page.evaluate(() => {
+    const start = document.startViewTransition.bind(document);
+    (window as unknown as Record<string, unknown>).__pauseReady = new Promise<{
+      animationName: string;
+      viewTransitionName: string;
+      opacity: number;
+    }>((resolve) => {
+      document.startViewTransition = (cb) => {
+        const vt = start(cb);
+        document.startViewTransition = start;
+        void vt.ready.then(() => {
+          for (const anim of document.getAnimations()) {
+            anim.pause();
+            anim.currentTime = 160;
+          }
+          requestAnimationFrame(() => {
+            const viewport = document.querySelector<HTMLElement>(".thread-message-viewport")!;
+            const style = getComputedStyle(viewport);
+            resolve({
+              animationName: style.animationName,
+              viewTransitionName: style.viewTransitionName,
+              opacity: Number(style.opacity),
+            });
+          });
+        });
+        return vt;
+      };
+    });
+  });
+
+  await topic1Btn.click();
+  const midSession = await page.evaluate(() => (window as unknown as {
+    __pauseReady: Promise<{ animationName: string; viewTransitionName: string; opacity: number }>;
+  }).__pauseReady);
+
+  const midSessionLuma = await minPatchLuma(page, glassClip);
+  await page.evaluate(() => {
+    for (const anim of document.getAnimations()) anim.play();
+  });
+  await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-session-transition"))).toBe(false);
+
+  // Mid-transition thread text is actively fading in behind the panel (not lifted into ::view-transition top layer)
+  // and continues to pass through the panel's liquid glass (never crisp dark ink painted above the glass).
+  expect(midSession.animationName).toBe("session-thread-in");
+  expect(midSession.viewTransitionName).toBe("none");
+  expect(midSession.opacity).toBeGreaterThan(0.5);
+  expect(midSession.opacity).toBeLessThan(1);
+  expect(midSessionLuma).toBeGreaterThanOrEqual(140);
+  expect(midSessionLuma).toBeLessThan(245);
+
+  // Explicitly pin so the panel stays mounted across Overview -> Chat (data-shell-transition) as well.
+  await panel.getByRole("button", { name: "Unpin panel" }).click();
+  await page.getByTestId("live-pulse-trigger").click();
+  await page.getByRole("button", { name: "Pin panel" }).click();
+  await expect(panel).toBeVisible();
+  await page.getByTestId("topbar-overview-button").click();
+  await expect(page.getByTestId("mission-control-view")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-shell-transition"))).toBe(false);
+
+  await page.evaluate(() => {
+    (window as unknown as Record<string, unknown>).__shellReady = new Promise<{
+      animationName: string;
+      viewTransitionName: string;
+      opacity: number;
+    }>((resolve) => {
+      document.addEventListener("animationstart", function onStart(event) {
+        const el = event.target;
+        if (!(el instanceof HTMLElement) || !el.matches("[data-workspace-stage]")) return;
+        document.removeEventListener("animationstart", onStart);
+        for (const anim of el.getAnimations()) {
+          anim.pause();
+          anim.currentTime = 150;
+        }
+        requestAnimationFrame(() => {
+          const style = getComputedStyle(el);
+          resolve({
+            animationName: style.animationName,
+            viewTransitionName: style.viewTransitionName,
+            opacity: Number(style.opacity),
+          });
+        });
+      });
+    });
+  });
+
+  await topic1Btn.click();
+  const midShell = await page.evaluate(() => (window as unknown as {
+    __shellReady: Promise<{ animationName: string; viewTransitionName: string; opacity: number }>;
+  }).__shellReady);
+
+  const midShellLuma = await minPatchLuma(page, glassClip);
+  await page.evaluate(() => {
+    for (const anim of document.getAnimations()) anim.play();
+  });
+  await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-shell-transition"))).toBe(false);
+
+  expect(midShell.animationName).toBe("zen-view-in");
+  expect(midShell.viewTransitionName).toBe("none");
+  expect(midShell.opacity).toBeGreaterThan(0.5);
+  expect(midShellLuma).toBeGreaterThanOrEqual(140);
+  expect(midShellLuma).toBeLessThan(245);
 });
