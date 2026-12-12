@@ -13,7 +13,7 @@ is marked `# UPSTREAM` where that helps during merges.
 - `scrapling` – `main` plus a stealth-browser fetch tier. Differs in `web.py`,
   `tests/tools/test_web_fetch_scrapling.py`, `pyproject.toml` (`scrapling[fetchers]`), and `Dockerfile`.
 
-## Customizations (verified December 10, 2026 — upstream `acfc7bdc0`, merge main `c498908c0`)
+## Customizations (verified December 12, 2026 — upstream `a7c06ad33`, merge main `1e70f66dd`)
 
 ### `nanobot/agent/tools/web.py`
 - `WebFetchConfig.use_jina_reader` defaults to `False` — upstream moved the class to
@@ -70,6 +70,10 @@ is marked `# UPSTREAM` where that helps during merges.
 - The `/c` command turn is not persisted, same as `/new`: upstream now gates persistence on
   `cmd_ctx.record_exchange`, and `cmd_clear` sets it to `False` like `cmd_new` (both reset the
   session; persisting into the reset session would conflict).
+- `/c` also sets `cmd_ctx.rebind_session_generation = True` like `cmd_new` (upstream replaced its
+  hard-coded `/new` check with this flag, Dec 2026): the reply is delivered on the NEW session
+  generation (WebUI history key) instead of the cleared one. Test:
+  `test_fork_clear_command.py::test_clear_command_mirrors_new_command_context_flags`.
 
 ### `nanobot/webui/outbound_delivery.py`, WebUI and TUI (`tools_summary` kind)
 - `WebUIOutboundDelivery._send_message` (upstream moved WebSocket message serialization out of
