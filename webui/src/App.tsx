@@ -58,6 +58,7 @@ import {
   type WorkbenchState,
 } from "@/components/workbench/workbench-model";
 import { PersistentToast, ThreadToastViewport, ToastProvider, useToast, type ToastController, type ToastNotice } from "@/components/ui/toast";
+import { AutomationDeletionProvider } from "@/components/AutomationDeletion";
 import { AutomationDeleteToastDetails } from "@/components/AutomationDeleteToastDetails";
 
 import { useLocalGateway } from "@/hooks/useLocalGateway";
@@ -419,12 +420,12 @@ export default function App() {
       allowUpdateFlow={state.runtimeSurface !== "native"}
     >
       <BrowserNotifications client={state.client} />
-      <BackgroundProvider><RemoteInstances><ToastProvider><Shell
+      <BackgroundProvider><RemoteInstances><ToastProvider><AutomationDeletionProvider><Shell
         runtimeSurface={state.runtimeSurface}
         onModelNameChange={changeModelName}
         onLogout={logout}
         onNativeEngineRestart={restartEngine}
-      /></ToastProvider></RemoteInstances></BackgroundProvider>
+      /></AutomationDeletionProvider></ToastProvider></RemoteInstances></BackgroundProvider>
     </ClientProvider>
   );
 }
@@ -655,7 +656,7 @@ function Shell({
   }, [temporaryChatIds, threadMessageCache, filePreviewStore, draftStore]);
 
   const dialogueFeed = useDialogueFeed(client);
-  const { recordView } = dialogueFeed;
+  const { recordView, togglePin: toggleActiveDialoguePin } = dialogueFeed;
   const recordRouteView = useCallback((route: ShellRoute) => {
     if (route.view === "chat" && route.activeKey && !archivedPaneKeys.has(route.activeKey)) {
       recordView(route.activeKey, Boolean(route.temporary || temporarySessionsRef.current[route.activeKey]));
@@ -1237,7 +1238,7 @@ function Shell({
   const onDismissNewChat = () => {
     const key = "new:chat";
     const draft = draftStore.get(key, true);
-    draftStore.delete(key);
+    draftStore.discard(key);
     // Overview normally keeps the composer mounted; this one has been dismissed.
     setChatVisited(false);
     setDraftWorkspaceScope(null);
@@ -2181,6 +2182,7 @@ function Shell({
           overviewScope={overviewScope}
           onBackToChat={managingConnections ? () => remoteConnections?.closeManagement() : onBackToChat}
           onSelectSession={onSelectChat}
+          onTogglePinActiveDialogue={toggleActiveDialoguePin}
           onDetachPane={onDetachActiveWorkbenchPane}
           onCloseTemporaryChat={onCloseTemporaryChat}
           onRequestRename={onRequestRename}

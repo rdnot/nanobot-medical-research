@@ -111,9 +111,11 @@ from nanobot.webui.recovery import RecoveryActionError
 from nanobot.webui.session_automations import serialize_automation_jobs
 from nanobot.webui.session_context import session_context_payload
 from nanobot.webui.session_identity import (
+    WEBUI_SESSION_STORAGE_PREFIX,
     channel_session_chat_id,
     channel_session_key,
     is_webui_session_key,
+    session_catalog_key_patterns,
     webui_chat_id,
 )
 from nanobot.webui.session_list_index import (
@@ -464,6 +466,7 @@ class GatewayHTTPHandler:
         self.automation_routes = automation_routes
         self._log = log
         self._runtime_surface = runtime_surface
+        self._channel_runtime_status = channel_runtime_status
 
         from nanobot.webui.settings_api import runtime_capabilities as _rc
         from nanobot.webui.settings_routes import WebUISettingsRouter
@@ -1035,7 +1038,7 @@ class GatewayHTTPHandler:
         if query_params.get("view") == ["workbench-keys"]:
             # Capture drafts first: accepting their first message moves them into the store.
             keys = self.workspaces.staged_chat_keys()
-            keys.update(await self.session_manager.state.webui_history_keys())
+            keys.update(await self.session_manager.state.webui_history_keys(WEBUI_SESSION_STORAGE_PREFIX))
             return _http_json_response({"keys": sorted(keys)}, extra_headers=_NO_STORE_HEADERS)
         values = query_params.get("archived")
         if values is not None and values not in (["true"], ["false"]):
@@ -1045,25 +1048,30 @@ class GatewayHTTPHandler:
         accept_encoding = _combined_list_header(request.headers, "Accept-Encoding")
 
         resolver = SessionHandleResolver(self.session_manager)
+        # Snapshot on the gateway loop, before the catalog is rendered on a storage worker.
+        runtimes = self._channel_runtime_status() if self._channel_runtime_status else {}
+        enabled_platforms = {row["owner"] for row in runtimes.values() if row.get("enabled")}
 
         def render(handles: dict[str, SessionHandle], stored: list[dict[str, Any]]) -> Response:
-            return _http_json_response(self._sessions_list_payload(handles, stored), accept_encoding=accept_encoding)
+            return _http_json_response(self._sessions_list_payload(handles, stored, enabled_platforms), accept_encoding=accept_encoding)
 
         def snapshot(stored: list[dict[str, Any]], headers: list[dict[str, Any]]) -> Response | None:
             handles = resolver.handles_from_metadata(stored, headers=headers)
             return render(handles, stored) if handles is not None else None
 
         state = self.session_manager.state
-        response = await state.query_webui_catalog(snapshot, archived=archived)
+        patterns = await asyncio.to_thread(session_catalog_key_patterns)
+        response = await state.query_webui_catalog(snapshot, archived=archived, key_patterns=patterns)
         if response is not None:
             return response
         handles = await resolver.alist_all_by_key()
-        return await state.query_metadata(lambda stored: render(handles, stored), archived=archived, webui_only=True)
+        return await state.query_metadata(lambda stored: render(handles, stored), archived=archived, key_patterns=patterns)
 
     def _sessions_list_payload(
         self,
         handles: dict[str, SessionHandle],
         stored_sessions: list[dict[str, Any]],
+        enabled_platforms: set[str],
     ) -> dict[str, Any]:
         assert self.session_manager is not None
         from nanobot.session.webui_turns import latest_live_websocket_turn
@@ -1090,6 +1098,7 @@ class GatewayHTTPHandler:
                 chat_id = channel_session_chat_id(key)
                 assert chat_id is not None
                 row["kind"] = "channel"
+                row["channel_platform_enabled"] = key.partition(":")[0].partition(".")[0] in enabled_platforms
                 row["chat_id"] = chat_id
                 preview = channel_catalog_text(row["preview"], key, chat_id)
                 row["preview"] = preview

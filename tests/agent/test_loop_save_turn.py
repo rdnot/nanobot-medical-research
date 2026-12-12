@@ -56,6 +56,7 @@ from nanobot.session.manager import Session
 from nanobot.session.recovery import (
     PENDING_FOLLOWUP_ID_KEY,
     PENDING_FOLLOWUPS_KEY,
+    PENDING_USER_TURN_KEY,
     PROVIDER_STATE_CHECKPOINT_VERSION,
     PROVIDER_STATE_CHECKPOINT_VERSION_KEY,
     RUNTIME_CHECKPOINT_KEY,
@@ -154,10 +155,11 @@ async def test_llm_runtime_and_early_persistence_of_automation_and_followups(tmp
         assert runtime.provider is loop.provider and runtime.model == "test-model"
         next_provider = MagicMock(aclose=AsyncMock())
         next_provider.generation = SimpleNamespace(temperature=0.1, max_tokens=4096, reasoning_effort=None)
-        loop.runtime_resolver.adopt_snapshot(ProviderSnapshot(
+        loop.runtime_resolver._provider_snapshot_loader = lambda: ProviderSnapshot(
             provider=next_provider, model="next-model",
             context_window_tokens=runtime.context_window_tokens, signature=("next-model",),
-        ))
+        )
+        loop.runtime_resolver.refresh()
         updated = loop.llm_runtime()
         assert updated.provider is next_provider and updated.model == "next-model"
 
@@ -689,9 +691,9 @@ async def test_restore_runtime_checkpoint_variants_and_private_provider_state(tm
             session=session,
         )
         assert session.provider_state is not None
-        cp = session.metadata[AgentLoop._RUNTIME_CHECKPOINT_KEY]
+        cp = session.metadata[RUNTIME_CHECKPOINT_KEY]
         assert "provider_state" not in cp
-        assert cp[AgentLoop._PROVIDER_STATE_CHECKPOINT_VERSION_KEY] == AgentLoop._PROVIDER_STATE_CHECKPOINT_VERSION
+        assert cp[PROVIDER_STATE_CHECKPOINT_VERSION_KEY] == PROVIDER_STATE_CHECKPOINT_VERSION
         assert "private-checkpoint-blob" not in json.dumps(session.metadata)
         public_payload = loop.sessions.read_session_file(session.key)
         assert public_payload is not None and "private-checkpoint-blob" not in json.dumps(public_payload)
@@ -713,7 +715,7 @@ async def test_early_user_turn_persistence_media_routes_dedup_and_usage(tmp_path
         persisted = loop1.sessions.get_or_create("feishu:oc_123")
         assert [m["role"] for m in persisted.messages] == ["user"]
         assert public_history_message(persisted.messages[0])["content"] == "persist me"
-        assert persisted.metadata.get(AgentLoop._PENDING_USER_TURN_KEY) is True
+        assert persisted.metadata.get(PENDING_USER_TURN_KEY) is True
         assert persisted.updated_at >= persisted.created_at
         assert persisted.metadata["_compaction_route"] == {"channel": "feishu", "chat_id": "oc_123", "metadata": {}}
 
@@ -764,7 +766,7 @@ async def test_early_user_turn_persistence_media_routes_dedup_and_usage(tmp_path
         assert [{k: v for k, v in m.items() if k in {"role", "content"}} for m in map(public_history_message, s.messages)] == [
             {"role": "user", "content": "hello"}, {"role": "assistant", "content": "done"},
         ]
-        assert AgentLoop._PENDING_USER_TURN_KEY not in s.metadata
+        assert PENDING_USER_TURN_KEY not in s.metadata
         assert s.metadata["_last_usage"] == turn_usage.to_dict()
     finally:
         await loop2.aclose()
@@ -806,7 +808,7 @@ async def test_crash_recovery_stop_checkpoint_and_unanswered_user_pairing(tmp_pa
     try:
         s2 = loop2.sessions.get_or_create("feishu:c3")
         s2.add_message("user", "old question")
-        s2.metadata[AgentLoop._PENDING_USER_TURN_KEY] = True
+        s2.metadata[PENDING_USER_TURN_KEY] = True
         s2.provider_state = _provider_state().with_pending_messages([{"role": "user", "content": "old question"}])
         loop2.sessions.save(s2)
         loop2._run_agent_loop = AsyncMock(return_value=_agent_run_result(  # type: ignore[method-assign]
@@ -829,7 +831,7 @@ async def test_crash_recovery_stop_checkpoint_and_unanswered_user_pairing(tmp_pa
             {"role": "user", "content": "new question"},
             {"role": "assistant", "content": "new answer"},
         ]
-        assert AgentLoop._PENDING_USER_TURN_KEY not in s2_after.metadata and s2_after.provider_state is None
+        assert PENDING_USER_TURN_KEY not in s2_after.metadata and s2_after.provider_state is None
     finally:
         await loop2.aclose()
 
@@ -873,8 +875,8 @@ async def test_crash_recovery_stop_checkpoint_and_unanswered_user_pairing(tmp_pa
         assert message_text(stop_result) == "Stopped." and task.done()
         loop3.sessions.invalidate("feishu:c4")
         interrupted = loop3.sessions.get_or_create("feishu:c4")
-        assert interrupted.metadata.get(AgentLoop._PENDING_USER_TURN_KEY) is True
-        assert interrupted.metadata.get(AgentLoop._RUNTIME_CHECKPOINT_KEY) is not None
+        assert interrupted.metadata.get(PENDING_USER_TURN_KEY) is True
+        assert interrupted.metadata.get(RUNTIME_CHECKPOINT_KEY) is not None
 
         async def resumed_run(transcript_input, **_kwargs):
             initial = _assembled_messages(loop3.context, transcript_input)
@@ -896,8 +898,8 @@ async def test_crash_recovery_stop_checkpoint_and_unanswered_user_pairing(tmp_pa
             {"role": "user", "content": "continue here"},
             {"role": "assistant", "content": "next answer"},
         ]
-        assert AgentLoop._PENDING_USER_TURN_KEY not in s3_after.metadata
-        assert AgentLoop._RUNTIME_CHECKPOINT_KEY not in s3_after.metadata
+        assert PENDING_USER_TURN_KEY not in s3_after.metadata
+        assert RUNTIME_CHECKPOINT_KEY not in s3_after.metadata
     finally:
         await loop3.aclose()
 
@@ -1580,4 +1582,76 @@ async def test_stop_during_committed_goal_checkpoint_settles_queued_command(
         release.set()
         loop.stop()
         await asyncio.wait_for(asyncio.gather(bus_task, return_exceptions=True), 5)
+        await loop.aclose()
+
+
+@pytest.mark.asyncio
+async def test_explicit_skill_expansion_aligned_across_user_resumed_system_and_continuation_turns(
+    tmp_path: Path,
+) -> None:
+    skill_dir = tmp_path / "skills" / "review"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: review\ndescription: Review changes.\n---\n\n"
+        "# Review workflow\n\nFollow the unique review checklist.",
+        encoding="utf-8",
+    )
+    loop = _make_full_loop(tmp_path)
+    loop.provider.can_resume_conversation_state.return_value = True
+    captured_requests: list[tuple[list[dict], ProviderConversationState | None]] = []
+
+    async def capture_provider(*, messages, provider_context=None, **_kwargs):
+        state = provider_context.conversation_state if provider_context is not None else None
+        captured_requests.append((messages, state))
+        return LLMResponse(content="ok", provider_state=_provider_state())
+
+    loop.provider.chat_stream_with_retry = AsyncMock(side_effect=capture_provider)
+    try:
+        # 1. Resumed user turn expands explicit $skill once in both transcript and provider_state
+        session = await loop.sessions.state.get_replay("websocket:chat-skill")
+        session.provider_state = _provider_state()
+        await loop.sessions.state.finish_turn(session)
+
+        await loop._process_message(
+            InboundMessage("websocket", "user", "chat-skill", "Run $review on this diff")
+        )
+        user_messages, user_state = captured_requests[-1]
+        assert user_state is not None and len(user_state.pending_messages) == 1
+        for content in (user_messages[-1]["content"], user_state.pending_messages[0]["content"]):
+            assert content.count("### Skill: review") == 1
+            assert "Follow the unique review checklist." in content
+
+        # 2. System/subagent turn mentioning $skill never injects user-turn skill instructions
+        await save_completed_subagent(loop, "sub-skill", "websocket:chat-skill")
+        await loop._process_message(
+            InboundMessage(
+                channel="system",
+                sender_id="subagent",
+                chat_id="websocket:chat-skill",
+                content="Subagent inspected $review variable in script.",
+                session_key_override="websocket:chat-skill",
+                require_existing_session=True,
+                metadata={"subagent_task_id": "sub-skill"},
+            )
+        )
+        sys_messages, sys_state = captured_requests[-1]
+        assert sys_state is not None and len(sys_state.pending_messages) == 1
+        assert "[Active Skills" not in sys_messages[-1]["content"]
+        assert "[Active Skills" not in sys_state.pending_messages[0]["content"]
+
+        # 3. Internal continuation turn mentioning $skill never injects skill instructions
+        await loop._process_message(
+            InboundMessage(
+                channel="websocket",
+                sender_id="user",
+                chat_id="chat-skill",
+                content="Continue checking $review state.",
+                metadata={INTERNAL_CONTINUATION_META: True},
+            )
+        )
+        cont_messages, cont_state = captured_requests[-1]
+        assert cont_state is not None and len(cont_state.pending_messages) == 1
+        assert "[Active Skills" not in cont_messages[-1]["content"]
+        assert "[Active Skills" not in cont_state.pending_messages[0]["content"]
+    finally:
         await loop.aclose()

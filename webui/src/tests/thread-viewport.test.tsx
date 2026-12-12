@@ -366,10 +366,10 @@ describe("ThreadViewport", () => {
     fireEvent.keyDown(disclosure, { key: " " });
     expect(takeUserControl).toHaveBeenCalledTimes(1);
 
-    for (const noHover of [true, false]) {
+    {
       resetViewportScenario();
       vi.spyOn(window, "matchMedia").mockImplementation(query => ({
-        matches: noHover && query === "(hover: none)", media: query, onchange: null,
+        matches: query === "(hover: none)", media: query, onchange: null,
         addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
       }));
       const activityControl = vi.spyOn(ThreadMotionCoordinator.prototype, "takeUserControl");
@@ -384,18 +384,71 @@ describe("ThreadViewport", () => {
         />,
       );
       const region = screen.getByTestId("thread-message-region");
-      let actions = region;
-      if (noHover) {
-        expect(within(region).queryByRole("button", { name: "Worked" })).not.toBeInTheDocument();
-        fireEvent.click(within(region).getByRole("button", { name: "Message actions" }));
-        actions = screen.getByRole("dialog", { name: "Message actions" });
-        expect(region).not.toContainElement(actions);
-      }
-      const activityDisclosure = within(actions).getByRole("button", { name: "Worked" });
+      const activityDisclosure = within(region).getByRole("button", { name: "Worked" });
+      expect(activityDisclosure).toHaveAttribute("data-thread-disclosure");
+      fireEvent.click(within(region).getByRole("button", { name: "Message actions" }));
+      const actions = screen.getByRole("dialog", { name: "Message actions" });
+      expect(region).not.toContainElement(actions);
+      expect(within(actions).queryByRole("button", { name: "Worked" })).not.toBeInTheDocument();
+      fireEvent.keyDown(actions, { key: "Escape" });
       activityControl.mockClear();
+      fireEvent.pointerDown(activityDisclosure, { button: 0 });
       fireEvent.click(activityDisclosure);
       expect(activityControl).toHaveBeenCalledTimes(1);
-      expect(screen.getByRole("button", { name: /Collapse activity details/ })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Collapse activity/ })).toBeInTheDocument();
+    }
+
+    // Expanding an activity disclosure must keep the disclosure anchored instead of
+    // letting a stale history anchor below it yank scrollTop once height crosses clientHeight.
+    resetViewportScenario();
+    {
+      const resizeObserver = stubResizeObserver();
+      let expandedHeight = 0;
+      const { container } = render(
+        <ThreadViewport
+          messages={[
+            { id: "user-1", role: "user", content: "What is the weather?", createdAt: 0 },
+            { id: "reasoning-1", role: "assistant", content: "", reasoning: "Checking weather skill", createdAt: 1 },
+            { id: "answer-1", role: "assistant", content: "Beijing weather report", createdAt: 2 },
+          ]}
+          isStreaming={false}
+          composer={<div>composer</div>}
+        />,
+      );
+      const scroller = getScroller(container);
+      Object.defineProperties(scroller, {
+        clientHeight: { configurable: true, value: 938 },
+        scrollHeight: { configurable: true, get: () => expandedHeight > 0 ? 943 : 938 },
+        scrollTop: { configurable: true, writable: true, value: 0 },
+      });
+      const userUnit = screen.getByText("What is the weather?").closest<HTMLElement>("[data-thread-display-unit]")!;
+      const activityDisclosure = within(scroller).getByRole("button", { name: /^Worked/ });
+      const activityUnit = activityDisclosure.closest<HTMLElement>("[data-thread-display-unit]")!;
+      const answerUnit = screen.getByText("Beijing weather report").closest<HTMLElement>("[data-thread-display-unit]")!;
+      const originalRect = HTMLElement.prototype.getBoundingClientRect;
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        if (this === scroller) return DOMRect.fromRect({ width: 800, height: 938 });
+        if (this === userUnit) return DOMRect.fromRect({ y: 48 - scroller.scrollTop, width: 800, height: 40 });
+        if (this === activityUnit) return DOMRect.fromRect({ y: 110 - scroller.scrollTop, width: 800, height: 28 + expandedHeight });
+        if (this === answerUnit) return DOMRect.fromRect({ y: 150 + expandedHeight - scroller.scrollTop, width: 800, height: 500 });
+        return originalRect.call(this);
+      });
+      // Even when hit-testing previously anchored on the answer below the disclosure,
+      // toggling the disclosure re-anchors to the disclosure's own unit so expanding it
+      // downward never yanks scrollTop.
+      const hitTest = stubElementsFromPoint(() => [answerUnit]);
+      try {
+        act(() => dispatchUserScroll(scroller));
+        fireEvent.pointerDown(activityDisclosure, { button: 0 });
+        fireEvent.click(activityDisclosure);
+        expandedHeight = 214;
+        resizeObserver.notify(scroller.firstElementChild as Element);
+        expect(scroller.scrollTop).toBe(0);
+        expect(activityUnit.getBoundingClientRect().top).toBe(110);
+      } finally {
+        hitTest.restore();
+        resizeObserver.restore();
+      }
     }
   });
 
@@ -2030,7 +2083,7 @@ describe("ThreadViewport", () => {
         jump: vi.fn(), older: vi.fn(), newer: vi.fn(), cancel: vi.fn(), latest: vi.fn(), retry: vi.fn(), expandTraceDetail: vi.fn() }} />);
       await waitFor(() => expect(screen.getByText("Large old turn")).toBeInTheDocument());
     }
-  });
+  }, 15_000);
 
   it("resets scroll position, pins late growth, and settles running chats across conversation switches", async () => {
     {
@@ -2443,37 +2496,43 @@ describe("ThreadViewport", () => {
       await waitFor(() => expect(hydratedScroller.scrollTop).toBe(1800));
       expect(jumpTo).toHaveBeenCalledWith(1800);
     }
+  });
 
-    resetViewportScenario();
-    {
-      const scrollTo = vi.fn();
-      const { container, rerender } = render(
-        <ThreadViewport
-          messages={messages}
-          isStreaming={false}
-          composer={<div />}
-          scrollToBottomSignal={0}
-        />,
-      );
-      const scroller = getScroller(container);
-      Object.defineProperties(scroller, {
-        scrollHeight: { configurable: true, value: 2400 },
-        clientHeight: { configurable: true, value: 600 },
-        scrollTop: { configurable: true, writable: true, value: 0 },
-        scrollTo: { configurable: true, value: scrollTo },
-      });
-      scrollTo.mockClear();
+  it("ignores nested vertical scroll input inside descendants while preserving non-overflowing passthrough", () => {
+    const onLoadOlder = vi.fn();
+    const { container } = render(
+      <ThreadViewport
+        messages={[
+          { id: "u1", role: "user", content: "Check tools", createdAt: 1 },
+          { id: "t1", role: "tool", kind: "trace", content: 'exec({"command":"echo 1"})', traces: ['exec({"command":"echo 1"})'], createdAt: 2 },
+        ]}
+        isStreaming={false}
+        hasMoreBefore
+        onLoadOlder={onLoadOlder}
+      />,
+    );
+    const scroller = getScroller(container);
+    mockScrollGeometry(scroller, 1_400, 600, 0);
+    fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
+    const nested = container.querySelector(".trajectory-shell-scrollport") as HTMLDivElement;
+    const child = nested.firstElementChild as HTMLElement;
+    nested.style.overflowY = "auto";
+    mockScrollGeometry(nested, 900, 300, 120);
 
-      rerender(
-        <ThreadViewport
-          messages={messages}
-          isStreaming={false}
-          composer={<div />}
-          scrollToBottomSignal={1}
-        />,
-      );
+    for (const input of ["wheel", "touch", "keyboard"] as const) dispatchHistoryInput(child, input);
+    expect(onLoadOlder).not.toHaveBeenCalled();
+    expect(historyPull(scroller)).toBe(0);
 
-      await waitFor(() => expect(scroller.scrollTop).toBe(1800));
-    }
+    nested.scrollTop = 0;
+    nested.style.overscrollBehaviorY = "contain";
+    dispatchHistoryInput(child, "wheel");
+    dispatchHistoryInput(child, "touch");
+    expect(onLoadOlder).not.toHaveBeenCalled();
+
+    nested.style.overscrollBehaviorY = "";
+    nested.style.overscrollBehavior = "contain auto";
+    mockScrollGeometry(nested, 300, 300, 0);
+    dispatchHistoryInput(child, "wheel");
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
   });
 });

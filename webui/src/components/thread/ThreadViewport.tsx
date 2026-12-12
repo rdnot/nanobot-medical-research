@@ -61,7 +61,6 @@ interface ThreadViewportProps {
   initialLoading?: boolean;
   initialError?: string | null;
   onRetryInitial?: () => void;
-  scrollToBottomSignal?: number;
   activeTurnId?: string | null;
   submittedPromptTurnId?: string | null;
   conversationKey?: string | null;
@@ -244,6 +243,27 @@ function canScrollInDirection(
   }
 }
 
+function hasNestedVerticalScroller(
+  target: EventTarget | null,
+  boundary: HTMLElement,
+  direction: ThreadScrollDirection | null,
+): boolean {
+  if (!direction) return false;
+  let node = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+  for (; node && node !== boundary && boundary.contains(node); node = node.parentElement) {
+    if (!(node instanceof HTMLElement)) continue;
+    const style = getComputedStyle(node);
+    if (!/(auto|scroll|overlay)/.test(style.overflowY)) continue;
+    const overscrollY = style.overscrollBehaviorY || style.overscrollBehavior?.trim().split(/\s+/).at(-1);
+    if (overscrollY === "contain" || overscrollY === "none") return true;
+    const maxScroll = node.scrollHeight - node.clientHeight;
+    if (maxScroll > 1 && (direction === "backward" ? node.scrollTop > 0.5 : maxScroll - node.scrollTop > 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function readSoftKeyboardInsetBottom(container: HTMLElement | null): number {
   // The touch App shell already fits the visual viewport, including portaled
   // composers. Keep the existing local inset only for unfitted/native layouts.
@@ -284,7 +304,6 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
   initialLoading = false,
   initialError = null,
   onRetryInitial,
-  scrollToBottomSignal = 0,
   activeTurnId: liveTurnId = null,
   submittedPromptTurnId = null,
   conversationKey = null,
@@ -543,7 +562,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
     updateContentVisibility();
   }, [updateContentVisibility]);
 
-  const captureHistoryScrollAnchor = useCallback(() => {
+  const captureHistoryScrollAnchor = useCallback((preferredUnit?: HTMLElement | null) => {
     const scroller = scrollRef.current;
     const content = messageContentRef.current;
     if (!scroller || !content) {
@@ -551,7 +570,9 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
       return false;
     }
     const viewport = scroller.getBoundingClientRect();
-    const element = visibleHistoryUnit(content, viewport);
+    const element = preferredUnit && content.contains(preferredUnit)
+      ? preferredUnit
+      : visibleHistoryUnit(content, viewport);
     const identity = element ? historyRows.get(element) : undefined;
     if (!element || !identity || (identity.sources.length === 0 && !identity.fallback)) {
       historyScrollAnchorRef.current = null;
@@ -793,11 +814,6 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
       document.removeEventListener("focusout", updateKeyboardInset);
     };
   }, [hasMessages, isStreaming, scrollToBottom]);
-
-  useEffect(() => {
-    if (scrollToBottomSignal <= 0) return;
-    scrollToBottom(false, { force: true });
-  }, [scrollToBottomSignal, scrollToBottom]);
 
   useLayoutEffect(() => {
     if (lastConversationKeyRef.current === conversationIdentity) return;
@@ -1145,6 +1161,8 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
       ) {
         return;
       }
+      const direction = directionFromDelta(event.deltaY);
+      if (hasNestedVerticalScroller(event.target, el, direction)) return;
       const deps = scrollEffectDepsRef.current;
       historyInputRef.current = "other";
       if (atHistoryBoundary() && deps.hasMoreBefore !== null) {
@@ -1159,14 +1177,26 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
           return;
         }
       }
-      handleDirectionalInput(directionFromDelta(event.deltaY));
+      handleDirectionalInput(direction);
+    };
+    const anchorDisclosureTarget = (target: EventTarget | null) => {
+      const unit = target instanceof Element
+        ? target.closest<HTMLElement>(THREAD_DISPLAY_UNIT_SELECTOR)
+        : null;
+      if (unit) {
+        scrollEffectDepsRef.current.captureHistoryScrollAnchor(unit);
+      } else {
+        historyScrollAnchorRef.current = null;
+      }
     };
     const handlePointerDown = (event: PointerEvent) => {
+      const isDisclosure = isThreadDisclosureTarget(event.target);
       if (
         event.button === 0
-        && (event.target === el || isThreadDisclosureTarget(event.target))
+        && (event.target === el || isDisclosure)
       ) {
         scrollEffectDepsRef.current.yieldCameraToUser();
+        if (isDisclosure) anchorDisclosureTarget(event.target);
       }
     };
     const handleTouchCancel = () => {
@@ -1208,6 +1238,8 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
       const verticalTravel = Math.abs(touch.clientY - gesture.startY);
       if (!gesture.pulling && horizontalTravel > verticalTravel) gesture.horizontal = true;
       if (gesture.horizontal) return;
+      const direction = directionFromDelta(delta);
+      if (!gesture.pulling && hasNestedVerticalScroller(gesture.target, el, direction)) return;
       if (gesture.pulling || (atHistoryBoundary() && deps.hasMoreBefore !== null && delta < 0 && deps.hiddenMessageCount === 0)) {
         if (!gesture.pulling) {
           prepareHistoryPull();
@@ -1220,7 +1252,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
         setAtHistoryTop(true);
         return;
       }
-      handleDirectionalInput(directionFromDelta(delta));
+      handleDirectionalInput(direction);
     };
     const handleTouchEnd = () => {
       const pulling = historyTouchRef.current?.pulling;
@@ -1264,11 +1296,14 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
         && isThreadDisclosureTarget(event.target)
       ) {
         scrollEffectDepsRef.current.yieldCameraToUser();
+        anchorDisclosureTarget(event.target);
         return;
       }
       if (isKeyboardControl(event.target as Element | null)) return;
+      const direction = keyboardScrollDirection(event);
+      if (hasNestedVerticalScroller(event.target, el, direction)) return;
       historyInputRef.current = "other";
-      handleDirectionalInput(keyboardScrollDirection(event));
+      handleDirectionalInput(direction);
     };
     if (historyTouchRef.current) observeHistoryTouchTarget(historyTouchRef.current.target);
     el.addEventListener("scroll", handleScroll, { passive: true });

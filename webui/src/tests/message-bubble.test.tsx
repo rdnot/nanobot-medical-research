@@ -456,19 +456,35 @@ describe("MessageBubble", () => {
     }
 
     const message: UIMessage = {
-      id: "u-delivery", role: "user", content: "hello", createdAt: Date.now(), deliveryStatus: "sending",
+      id: "u-delivery",
+      turnId: "turn-delivery",
+      role: "user",
+      content: "hello",
+      createdAt: Date.now(),
+      deliveryStatus: "sending",
     };
     const { container, rerender } = render(<MessageBubble message={message} />);
     const sendingStatus = screen.getByRole("status");
     expect(sendingStatus).toHaveClass("sr-only");
     expect(sendingStatus).toHaveTextContent("Sending");
-    expect(screen.getByText("hello")).toHaveClass("opacity-65");
+    const deliveryBubble = screen.getByText("hello");
+    expect(deliveryBubble).not.toHaveClass("opacity-65");
+    expect(deliveryBubble).toHaveClass("user-message-surface-dashed");
+    expect(deliveryBubble).toHaveAttribute("data-pending-edge", "pending");
+    expect(deliveryBubble.querySelector("[data-pending-edge-overlay='pending']")).toBeInTheDocument();
     expect(container.querySelector("[data-sending-indicator]")).toBeInTheDocument();
 
     rerender(<MessageBubble message={{ ...message, deliveryStatus: "accepted" }} />);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    expect(screen.getByText("hello")).not.toHaveClass("opacity-65");
+    expect(deliveryBubble).not.toHaveClass("user-message-surface-dashed");
+    expect(deliveryBubble).toHaveAttribute("data-pending-edge", "sealing");
+    const deliverySeal = deliveryBubble.querySelector("[data-pending-edge-overlay='sealing']");
+    expect(deliverySeal).toBeInTheDocument();
     expect(container.querySelector("[data-sending-indicator]")).not.toBeInTheDocument();
+    const sealEnd = new Event("animationend", { bubbles: true });
+    Object.defineProperty(sealEnd, "animationName", { value: "pending-edge-seal" });
+    fireEvent(deliverySeal!, sealEnd);
+    expect(deliveryBubble).not.toHaveAttribute("data-pending-edge");
 
     rerender(<MessageBubble message={{ ...message, deliveryStatus: "failed", deliveryErrorKind: "message_too_big" }} />);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
@@ -1118,23 +1134,32 @@ describe("MessageBubble", () => {
 
       const wrapper = container.querySelector("[data-user-text-bubble]")!;
       const toggle = screen.getByRole("button", { name: "Show more" });
+      const chevron = toggle.querySelector("svg");
       const clip = container.querySelector("[data-user-message-clip]") as HTMLElement;
       expect(wrapper).toHaveAttribute("data-user-message-collapsible", "true");
       expect(wrapper).toHaveAttribute("data-user-message-collapsed", "true");
       expect(toggle).toHaveAttribute("aria-expanded", "false");
       expect(toggle).toHaveAttribute("data-thread-disclosure", "");
       expect(toggle.getAttribute("aria-controls")).toBe(container.querySelector("[data-user-message-body]")?.id);
+      expect(toggle.querySelector("[data-user-message-stack]")).toHaveAttribute("data-state", "visible");
+      expect(toggle.querySelector("[data-user-message-pull-tab]")).toBeInTheDocument();
+      expect(chevron).toHaveAttribute("aria-hidden", "true");
+      expect(chevron).not.toHaveClass("rotate-180");
       expect(clip).toHaveClass("user-message-collapsible-masked");
       expect(clip.style.height).toBe("304px");
 
       fireEvent.click(toggle);
       expect(wrapper).not.toHaveAttribute("data-user-message-collapsed");
-      expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+      const collapseToggle = screen.getByRole("button", { name: "Show less" });
+      expect(collapseToggle).toHaveAttribute("aria-expanded", "true");
+      expect(collapseToggle.querySelector("[data-user-message-stack]")).toHaveAttribute("data-state", "hidden");
+      expect(collapseToggle.querySelector("svg")).toHaveClass("rotate-180");
       expect(clip).not.toHaveClass("user-message-collapsible-masked");
       expect(clip.style.height).toBe("620px");
 
-      fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+      fireEvent.click(collapseToggle);
       expect(wrapper).toHaveAttribute("data-user-message-collapsed", "true");
+      expect(toggle.querySelector("svg")).not.toHaveClass("rotate-180");
       expect(clip.style.height).toBe("304px");
 
       textHeight = 320;

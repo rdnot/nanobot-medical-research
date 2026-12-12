@@ -49,7 +49,7 @@ const LOCALIZED_SETTINGS_COPY_KEYS = [
   "settings.automations.filters.active",
   "settings.automations.empty",
   "settings.automations.labels.schedule",
-  "settings.automations.deleteTitle",
+  "toast.pendingDeleteAutomation",
   "settings.automations.trigger.latestMessage",
   "settings.automations.trigger.noMessageYet",
   "toast.triggerCreated",
@@ -147,18 +147,8 @@ const LOCALIZED_SETTINGS_COPY_KEYS = [
   "settings.help.notificationReplyPreview",
   "settings.nav.notifications",
   "settings.notifications.scope",
-  "settings.notifications.intro",
   "settings.notifications.revoked",
   "settings.notifications.retry",
-  "settings.notifications.statusOff",
-  "settings.notifications.statusPermission",
-  "settings.notifications.statusOn",
-  "settings.notifications.statusBlocked",
-  "settings.notifications.statusRevoked",
-  "settings.notifications.statusUnavailable",
-  "settings.notifications.statusWorker",
-  "settings.notifications.statusBusy",
-  "settings.notifications.statusError",
   "settings.notifications.test",
   "settings.notifications.testBody",
   "settings.notifications.insecure",
@@ -514,11 +504,15 @@ describe("webui i18n", () => {
 
       if (locale === "en") continue;
       const reference = new Map(english);
-      // i18next requests a distinct form at count 2 in Hebrew, even for nouns
-      // whose dual and general plural are written alike.
-      if (new Intl.PluralRules(locale).select(2) === "two") {
+      // i18next requests a distinct form for every plural category that whole
+      // counts reach, even when forms are written alike: "two" in Hebrew, "few"
+      // and "many" in Russian. French "many" only starts at a million.
+      const rules = new Intl.PluralRules(locale);
+      const categories = new Set(Array.from({ length: 101 }, (_, count) => rules.select(count)));
+      for (const category of categories) {
+        if (category === "one" || category === "other") continue;
         for (const [key, value] of english) {
-          if (key.endsWith("_other")) reference.set(key.replace(/_other$/, "_two"), value);
+          if (key.endsWith("_other")) reference.set(key.replace(/_other$/, `_${category}`), value);
         }
       }
       const current = flattenResource(common);

@@ -84,7 +84,6 @@ export interface SendOptions {
 export interface SubmittedTurn {
   delivery?: Promise<void>;
   turnId: string;
-  userMessageId: string;
   sideChannel: boolean;
 }
 
@@ -165,6 +164,7 @@ export function useNanobotStream(
     images?: SendAttachment[],
     options?: SendOptions,
   ) => SubmittedTurn | null;
+  recallTurn: (turnId: string) => void;
   transcribeAudio: (dataUrl: string, options?: { durationMs?: number }) => Promise<string>;
   stop: () => void;
   history: ThreadPaging;
@@ -399,6 +399,48 @@ export function useNanobotStream(
       return nextMessages;
     });
   }, [chatId, discardStreamEvents, setMessages]);
+
+  const recallTurn = useCallback((turnId: string) => {
+    discardStreamEvents((event) => event.turn.turnId === turnId);
+    sendingTurnIdsRef.current.delete(turnId);
+    transcriptRef.current.sideChannelTurnIds.delete(turnId);
+    setStreamError((current) => (current?.turnId === turnId ? null : current));
+    setMessages((prev) => {
+      const removedRows = prev.filter((message) => message.turnId === turnId);
+      if (removedRows.length === 0) return prev;
+      const removedIds = new Set(removedRows.map((message) => message.id));
+      const removedSegments = new Set(
+        removedRows
+          .map((message) => message.activitySegmentId)
+          .filter((segmentId): segmentId is string => typeof segmentId === "string"),
+      );
+      const projection = transcriptRef.current.projection;
+      const closedAssistantIds = new Set(projection.closedAssistantIds);
+      for (const id of removedIds) closedAssistantIds.delete(id);
+      const nextMessages = prev.filter((message) => message.turnId !== turnId);
+      transcriptRef.current.projection = {
+        ...projection,
+        messages: nextMessages,
+        activeAssistantId:
+          projection.activeAssistantId && removedIds.has(projection.activeAssistantId)
+            ? null
+            : projection.activeAssistantId,
+        closedAssistantIds,
+        activitySegmentId:
+          projection.activitySegmentId && removedSegments.has(projection.activitySegmentId)
+            ? null
+            : projection.activitySegmentId,
+        fileEditSegmentId:
+          projection.fileEditSegmentId && removedSegments.has(projection.fileEditSegmentId)
+            ? null
+            : projection.fileEditSegmentId,
+      };
+      transcriptRef.current.rejectTurn(turnId);
+      if (messageCacheKey) messageCache?.set(messageCacheKey, transcriptRef.current.save());
+      setExecSourceMessages(nextMessages);
+      return nextMessages;
+    });
+  }, [discardStreamEvents, messageCache, messageCacheKey, setMessages]);
 
   useEffect(() => client.onError(applyStreamError), [applyStreamError, client]);
 
@@ -1162,7 +1204,7 @@ export function useNanobotStream(
       // Every caller may keep this promise to retain its draft until accepted.
       // Also observe it here for queued/landing sends without an active composer.
       void delivery?.catch(() => {});
-      return { turnId, userMessageId, sideChannel, delivery };
+      return { turnId, sideChannel, delivery };
     },
     [chatId, clearActivitySegment, client, flushPendingStreamEvents, setMessages],
   );
@@ -1225,6 +1267,7 @@ export function useNanobotStream(
     continueRecovery,
     dismissRecovery,
     send,
+    recallTurn,
     transcribeAudio,
     stop,
     history: historyState,

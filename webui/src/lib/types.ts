@@ -473,6 +473,8 @@ export interface ToolProgressEvent {
   version?: number;
   phase?: "start" | "end" | "error" | string;
   call_id?: string;
+  /** Shared identifier for concurrency-safe tool calls executed in the same parallel batch. */
+  batch_id?: string;
   name?: string;
   arguments?: unknown;
   result?: unknown;
@@ -532,17 +534,20 @@ export interface ActiveDialogueRow {
   unread: boolean;
   running: boolean;
   recovery: boolean;
+  pinned: boolean;
 }
 
 export interface ActiveDialogueIntent {
   viewed?: true;
   queued?: boolean;
   unread?: boolean;
+  pinned?: boolean;
 }
 
 export interface ChatSummary {
   archived?: boolean;
   kind?: "channel";
+  channelPlatformEnabled?: boolean;
   /** Canonical persisted key for HTTP, routing, and caches. */
   key: string;
   channel: string;
@@ -692,7 +697,6 @@ export interface WebUIIngressLimits {
 }
 
 export type RuntimeSurface = "browser" | "native";
-type RestartBehavior = "none" | "nextTurn" | "engineRestart" | "appRestart";
 type SettingsApplyStatus =
   | "idle"
   | "pending"
@@ -857,7 +861,6 @@ export interface SettingsPayload extends RestartState {
     status: SettingsApplyStatus;
     sections: string[];
   };
-  restart_behavior_by_section?: Record<string, RestartBehavior>;
   agent: {
     model: string;
     provider: string;
@@ -1347,6 +1350,11 @@ export interface McpServerIcon {
   theme?: "light" | "dark";
 }
 
+export interface AgentPluginSkillInfo {
+  name: string;
+  description: string;
+}
+
 export interface McpPresetInfo {
   icons?: McpServerIcon[];
   name: string;
@@ -1359,6 +1367,10 @@ export interface McpPresetInfo {
   use_proxy?: boolean;
   proxy_apply_status?: "applying" | "applied" | "failed";
   requires: string;
+  permissions?: string[];
+  plugin_skills?: AgentPluginSkillInfo[];
+  plugin_servers?: string[];
+  version?: string;
   note: string;
   install_supported: boolean;
   installed: boolean;
@@ -1872,7 +1884,6 @@ export interface PromptIndex {
 export interface WebuiThreadPersistedPayload {
   schemaVersion: number;
   sessionKey?: string;
-  savedAt?: string;
   /** Cheap server revision used for application-managed conditional revalidation. */
   revision?: string;
   /** Canonical transcript events projected by the same reducer as live events. */

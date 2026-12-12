@@ -887,8 +887,8 @@ def test_websocket_config_validation_and_auth_helpers(bus: MagicMock, tmp_path) 
     client_connection = MagicMock()
     webui_token = auth_channel.gateway.tokens.issue_token(300, audience="webui")
     client_token = auth_channel.gateway.tokens.issue_token(300)
-    assert auth_channel._authorize_websocket_handshake(webui_connection, {"token": [webui_token]}) is None
-    assert auth_channel._authorize_websocket_handshake(client_connection, {"token": [client_token]}) is None
+    assert auth_channel.gateway.endpoint.authorize_websocket_handshake(webui_connection, {"token": [webui_token]}) is None
+    assert auth_channel.gateway.endpoint.authorize_websocket_handshake(client_connection, {"token": [client_token]}) is None
     assert webui_connection in auth_channel._webui_connections
     assert client_connection not in auth_channel._webui_connections
 
@@ -4900,7 +4900,7 @@ async def test_sessions_list_context_snapshot_and_off_loop_session_io(
             ]
             session_manager.state.archives_imported = AsyncMock(return_value=True)
             session_manager.state.query_webui_catalog = AsyncMock(
-                side_effect=lambda project, *, archived=None: project([], []),
+                side_effect=lambda project, *, key_patterns, archived=None: project([], []),
             )
             mp.setattr(ws_http_module, "list_webui_sessions", lambda _sm, _stored, _s=sessions: _s)
             handle = session_handle_for_name("websocket:chat-1", "luma")
