@@ -1,21 +1,20 @@
 // FORK: the fork's per-turn "Tools used:" summary arrives as a second assistant
 // message with kind "tools_summary". It must render as its own bubble and must
-// NOT capture the answer's folded activity trace (completedMessageBlocks used to
-// attach activity to "the next assistant message", which became the summary).
-import { cleanup, fireEvent, render } from "@testing-library/react";
+// NOT capture or alter the answer's folded activity trace (completedMessageBlocks
+// used to attach activity to "the next assistant message", which became the summary).
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ThreadMessages } from "@/components/thread/ThreadMessages";
+import { DEFAULT_LOCAL_PREFS } from "@/lib/local-preferences";
 import { projectThreadEvents } from "@/lib/thread-event-projection";
 import type { ThreadProjectionEvent } from "@/lib/types";
 
-// Upstream's split file-edit view (AgentActivityCluster renders per-file diffs
-// instead of the single folded trace when fileEditDisplayMode != "summary") is
-// exercised by other test files that write the preference mid-run. With vitest's
-// file-backed localStorage those writes leak across concurrent workers, so pin
-// the hook to "summary" for this suite — it asserts the folded-trace layout only.
-vi.mock("@/hooks/useFileEditDisplayMode", () => ({
-  useFileEditDisplayMode: () => "summary" as const,
+// Other test files write local preferences (activity mode, file-edit display mode)
+// mid-run, and vitest's file-backed localStorage leaks those writes across
+// concurrent workers. Pin the defaults: this suite asserts the folded-trace layout.
+vi.mock("@/hooks/useLocalPreferences", () => ({
+  useLocalPreferences: () => DEFAULT_LOCAL_PREFS,
 }));
 
 afterEach(() => cleanup());
@@ -43,46 +42,55 @@ const summary = {
 } as unknown as ThreadProjectionEvent;
 const end = { event: "turn_end", chat_id: "c", turn_id: T, latency_ms: 9000 } as unknown as ThreadProjectionEvent;
 
-interface RowReport {
-  text: string;
-  toggle: string | null;
-  expanded: string | null;
-  /** aria-labels of icon-only labels (upstream renders the "Edited" verb as a file-type icon). */
-  expandedLabels: string[];
+function isSummary(event: ThreadProjectionEvent): boolean {
+  return (event as { kind?: string }).kind === "tools_summary";
 }
 
-/** Render the thread and record each row's activity toggle (and what it expands to). */
-function inspectRows(events: ThreadProjectionEvent[]): { rows: RowReport[]; messages: ReturnType<typeof projectThreadEvents> } {
-  const messages = projectThreadEvents(events);
-  const { container } = render(<ThreadMessages messages={messages} isStreaming={false} />);
-  const rows: RowReport[] = [];
-  for (const unit of Array.from(container.querySelectorAll<HTMLElement>("[data-thread-display-unit]"))) {
-    const report: RowReport = { text: unit.textContent ?? "", toggle: null, expanded: null, expandedLabels: [] };
-    // Desktop: message actions sit in the row's side gutter (icon buttons labelled via
-    // aria-label). Mobile: they open from the block menu trigger as a sheet.
-    const trigger = unit.querySelector<HTMLElement>("[data-message-block-menu-trigger]");
-    if (trigger) fireEvent.click(trigger);
-    const action = (trigger ? document : unit)
-      .querySelector<HTMLElement>("[data-message-block-activity-action]");
-    if (action) {
-      report.toggle = action.getAttribute("aria-label") || action.textContent;
-      fireEvent.click(action);
-      const content = unit.querySelector("[data-testid='agent-activity-content']")
-        ?? document.querySelector("[data-testid='agent-activity-content']");
-      report.expanded = content?.textContent ?? null;
-      report.expandedLabels = Array.from(content?.querySelectorAll("[aria-label]") ?? [])
-        .map((el) => el.getAttribute("aria-label") ?? "");
-    }
-    if (trigger) fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    rows.push(report);
+interface RowReport {
+  text: string;
+  buttons: string[];
+}
+
+interface ToggleReport {
+  name: string;
+  unitText: string;
+  expanded: string;
+}
+
+/** Render the thread; record each display row and what every "Worked…" activity toggle expands to. */
+function inspect(events: ThreadProjectionEvent[]): { rows: RowReport[]; toggles: ToggleReport[] } {
+  const { container } = render(
+    <ThreadMessages messages={projectThreadEvents(events)} isStreaming={false} />,
+  );
+  const rows = Array.from(container.querySelectorAll<HTMLElement>("[data-thread-display-unit]")).map(
+    (unit) => ({
+      text: unit.textContent ?? "",
+      buttons: Array.from(unit.querySelectorAll("button")).map(
+        (b) => b.getAttribute("aria-label") || b.textContent || "",
+      ),
+    }),
+  );
+  // Upstream's trajectory layout: reasoning folds under "Worked" above the answer,
+  // the tool trace under "Worked <duration>" below it.
+  const toggles: ToggleReport[] = [];
+  for (const button of screen.queryAllByRole("button", { name: /^Worked/ })) {
+    const unit = button.closest<HTMLElement>("[data-thread-display-unit]");
+    fireEvent.click(button);
+    const content = unit?.querySelector("[data-testid='agent-activity-content']");
+    toggles.push({
+      name: button.getAttribute("aria-label") || button.textContent || "",
+      unitText: unit?.textContent ?? "",
+      expanded: content?.textContent ?? "",
+    });
+    fireEvent.click(button);
   }
-  return { rows, messages };
+  cleanup();
+  return { rows, toggles };
 }
 
 function expectIntactTrace(events: ThreadProjectionEvent[]): void {
-  const { rows, messages } = inspectRows(events);
-
   // The summary is its own assistant message and does not change the answer.
+  const messages = projectThreadEvents(events);
   const answer = messages.find((m) => m.role === "assistant" && m.content === "All done.");
   expect(answer).toBeTruthy();
   expect(answer?.kind).toBeUndefined();
@@ -90,20 +98,27 @@ function expectIntactTrace(events: ThreadProjectionEvent[]): void {
   expect(summaryMessage?.content).toBe(SUMMARY_TEXT);
   expect(summaryMessage?.role).toBe("assistant");
 
-  // The answer row keeps the whole folded trace.
-  const answerRow = rows.find((r) => r.text.includes("All done."));
-  expect(answerRow?.toggle).toBe("Worked for 9s");
-  expect(answerRow?.expanded).toContain("The user wants me to edit");
-  expect(answerRow?.expanded).toContain("Completed Search");
-  // The file edit step survives (upstream shows its "Edited" verb as an icon label).
-  expect(answerRow?.expanded).toContain("test_tools.md");
-  expect(answerRow?.expandedLabels).toContain("Edited");
-  expect(answerRow?.expanded).toContain("Read bbc");
+  const withSummary = inspect(events);
+  const withoutSummary = inspect(events.filter((e) => !isSummary(e)));
 
-  // The summary is a visible bubble with no activity toggle of its own.
-  const summaryRow = rows.find((r) => r.text.includes("Tools used:"));
-  expect(summaryRow).toBeTruthy();
-  expect(summaryRow?.toggle).toBeNull();
+  // Every non-summary row renders exactly as in the same turn without a summary:
+  // the summary neither captures nor splits the answer's activity trace.
+  const summaryRows = withSummary.rows.filter((r) => r.text.includes("Tools used:"));
+  expect(summaryRows).toHaveLength(1);
+  expect(withSummary.rows.filter((r) => !r.text.includes("Tools used:"))).toEqual(withoutSummary.rows);
+  expect(withSummary.toggles).toEqual(withoutSummary.toggles);
+
+  // The answer's trace is complete: reasoning plus every tool step and the file edit.
+  expect(withSummary.toggles.some((t) => /^Worked 9s/.test(t.name))).toBe(true);
+  const expanded = withSummary.toggles.map((t) => t.expanded).join("\n");
+  expect(expanded).toContain("The user wants me to edit");
+  expect(expanded).toContain("Search");
+  expect(expanded).toContain("test_tools.md");
+  expect(expanded).toContain("Read bbc");
+
+  // The summary is a visible bubble with no activity toggle (or any action) of its own.
+  expect(summaryRows[0].buttons).toEqual([]);
+  expect(withSummary.toggles.some((t) => t.unitText.includes("Tools used:"))).toBe(false);
 }
 
 describe("fork tools summary", () => {
