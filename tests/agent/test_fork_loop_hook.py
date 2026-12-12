@@ -18,6 +18,7 @@ from nanobot.agent.loop import (
 from nanobot.bus.events import InboundMessage
 from nanobot.providers.base import ToolCallRequest
 from nanobot.session.history_visibility import HIDDEN_HISTORY_META, is_hidden_history_message
+from nanobot.session.manager import Session
 
 
 def _context(iteration: int, messages: list | None = None) -> AgentHookContext:
@@ -136,6 +137,7 @@ def _turn_context(kind: TurnKind, log: list[dict]) -> TurnContext:
     delivery.background_response.return_value = None
     ctx = TurnContext(
         msg=msg, session_key="k", turn_id="t", runtime=None, kind=kind, delivery=delivery,
+        session=Session(key="k"),  # upstream made TurnContext.session required
     )
     ctx.final_content = "answer"
     ctx.tool_calls_log = log

@@ -100,7 +100,9 @@ async def cmd_clear(ctx: CommandContext) -> OutboundMessage:
     # The async session owner holds the transcript; the synchronous
     # SessionManager.save() refuses once it is running.
     await shield_and_drain(loop.sessions.state.reset(ctx.key))
-    # Like /new: the cleared session must not get this command exchange appended.
+    # Like /new: deliver the reply on the new session generation, and the
+    # cleared session must not get this command exchange appended.
+    ctx.rebind_session_generation = True
     ctx.record_exchange = False
     return command_reply(ctx.msg, "/c", "🐈 Session cleared (no memory consolidation).")
 
