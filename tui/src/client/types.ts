@@ -370,6 +370,8 @@ export interface SettingsProvider {
   apiKeyHint: string | null
   apiBase: string | null
   defaultApiBase: string | null
+  endpointChoices: Array<{ region: string; plan: string; apiBase: string; aliases: string[] }>
+  connectionTestSupported: boolean
   modelSelectable: boolean
   modelCatalog: string
   requestApis: string[]
@@ -494,6 +496,7 @@ export interface ProviderModelsResult {
 }
 
 export interface ProviderConnectionTestResult {
+  verification: string | null
   ok: boolean
   modelCount: number
   message: string | null

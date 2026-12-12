@@ -572,14 +572,6 @@
           "label": "Aplikasi CLI",
           "help": "Izinkan pemasangan, pengelolaan, dan menjalankan aplikasi CLI.\n\nMengizinkan agen mengelola dan menjalankan aplikasi baris perintah."
         },
-        "tools_my_enable": {
-          "label": "Lihat konfigurasi",
-          "help": "Izinkan agen melihat konfigurasinya.\n\nMengizinkan agen memeriksa konfigurasinya sendiri."
-        },
-        "tools_my_allow_set": {
-          "label": "Ubah konfigurasi",
-          "help": "Izinkan agen mengubah konfigurasinya.\n\nMengizinkan alat pengelolaan diri memperbarui konfigurasi."
-        },
         "tools_exec_timeout": {
           "label": "Durasi perintah",
           "help": "Batas durasi bawaan untuk perintah shell.\n\nKeluaran dan waktu tunggu tidak memperpanjang batas ini. Pilih Tanpa batas waktu untuk menghapus batas durasi."
@@ -768,6 +760,10 @@
     "sidebar": {
       "title": "Pengaturan",
       "ariaLabel": "Bagian pengaturan"
+    },
+    "search": {
+      "trigger": "Cari pengaturan",
+      "placeholder": "Cari…"
     },
     "nav": {
       "about": "Tentang",
@@ -1071,7 +1067,38 @@
       "stringValuesRequired": "Gunakan nilai teks untuk header dan parameter kueri.",
       "maskedSecretMissing": "Tidak ada rahasia tersimpan yang sesuai dengan nilai tersamarkan ini. Masukkan nilai sebenarnya atau hapus entri ini.",
       "providerGroupOAuth": "OAuth",
-      "providerGroupApiKey": "API Key",
+      "providerGroupVendor": "Pengembang model (Kunci API)",
+      "providerGroupPlatform": "Platform inferensi (Kunci API)",
+      "apiKeyRegion": "Wilayah kunci API",
+      "apiProtocol": "Protokol API",
+      "mainlandChina": "Tiongkok daratan",
+      "global": "Global",
+      "apiEndpoint": "Endpoint API",
+      "selectEndpoint": "Pilih endpoint",
+      "customUrl": "URL kustom",
+      "standardApi": "API standar",
+      "planKeyHint": "Gunakan kunci khusus paket ini dan periksa alat serta penggunaan yang diizinkan.",
+      "beijing": "Beijing",
+      "sg": "Singapura",
+      "hk": "Hong Kong",
+      "virginia": "AS (Virginia)",
+      "eu": "Eropa",
+      "us": "AS",
+      "worldwide": "Seluruh dunia",
+      "chooseEndpoint": "Pilih endpoint atau masukkan URL API khusus",
+      "connectionTest": {
+        "verified": "Kunci API terverifikasi untuk endpoint ini.",
+        "reachable": "Endpoint dapat dijangkau, tetapi kunci tidak dapat diverifikasi.",
+        "unauthorized": "Autentikasi gagal. Periksa kunci API, wilayah, dan paket.",
+        "forbidden": "Akses ditolak. Periksa izin kunci dan batasan wilayah.",
+        "rateLimited": "Terlalu banyak permintaan. Coba lagi nanti.",
+        "unsupported": "Verifikasi hanya baca tidak tersedia. Periksa URL API.",
+        "invalid": "Periksa URL API, kunci, dan pengaturan lanjutan.",
+        "reenter": "URL berubah. Masukkan kembali kunci dan kredensial lain yang tersimpan.",
+        "networkError": "Periksa URL, jaringan, dan pengaturan proksi.",
+        "timeout": "Waktu koneksi habis. Coba lagi nanti.",
+        "failed": "Uji koneksi gagal. Coba lagi nanti."
+      },
       "providerGroupLocal": "Lokal",
       "searchPlaceholder": "Cari penyedia",
       "noMatches": "Tidak ada penyedia yang cocok",
@@ -2162,12 +2189,10 @@
       "sendingMessage": "Mengirim pesan",
       "sentMessage": "Pesan terkirim",
       "sendMessageFailed": "Gagal mengirim",
-      "updatingAgentSettings": "Memperbarui setelan",
-      "updatedAgentSettings": "Setelan diperbarui",
       "updateAgentSettingsFailed": "Gagal memperbarui setelan",
-      "checkingAgentSettings": "Memeriksa setelan",
-      "checkedAgentSettings": "Setelan diperiksa",
-      "checkAgentSettingsFailed": "Gagal memeriksa setelan",
+      "inspectingRuntime": "Memeriksa runtime",
+      "inspectedRuntime": "Runtime diperiksa",
+      "inspectRuntimeFailed": "Pemeriksaan runtime gagal",
       "schedulingAutomation": "Membuat jadwal",
       "scheduledAutomation": "Jadwal dibuat",
       "scheduleAutomationFailed": "Gagal membuat jadwal",

@@ -50,6 +50,8 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useProviderModelCatalog } from "@/hooks/useProviderModelCatalog";
+import { codexModelKey, codexUltrafastSupported } from "@/lib/provider-model-catalog";
 import { cn } from "@/lib/utils";
 import type { CodexFastMode, ModelAPIConfig, SettingsPayload } from "@/lib/types";
 import { ProviderParameterFields, type RequestParameterDraft } from "@/components/settings/models/ProviderParameterFields";
@@ -362,8 +364,12 @@ export function ModelsSettings({
     ? { ...speedProvider?.extra_body, ...parseProviderObject(form.extraBody) }.service_tier
     : undefined;
   const shownSpeed = form.codexFastMode ?? (speedTier === "ultrafast" ? speedTier : speedTier === "priority");
-  const supportsUltrafast = (model: string) => selectedProvider?.codex_ultrafast_models?.includes(
-    model.trim().toLowerCase().replace(/^openai[-_]codex\//, ""),
+  const { payload: speedCatalog } = useProviderModelCatalog({
+    revision: speedProvider ?? settings, token, provider: speedProvider?.name ?? "", enabled: false,
+  });
+  const supportsUltrafast = (model: string) => codexUltrafastSupported(speedCatalog, model,
+    speedProvider?.codex_ultrafast_models?.includes(codexModelKey(model))
+      ?? (model === form.model ? savedSpeed?.ultrafast_supported : undefined),
   );
   const selectableProviders = uniqueProviders([
     ...configuredProviders,
@@ -418,6 +424,7 @@ export function ModelsSettings({
   const selectedPresetReferenced = Boolean(
     selectedPreset && callOrder[0] === selectedPreset.name,
   );
+  const presetSaved = !creating && !dirty;
   const callOrderBusy = orderSaving || saving;
   const presetDrag = useModelPresetDrag({
     keys: presetRows.filter((row) => row.orderIndex >= 0).map((row) => row.key),
@@ -641,7 +648,7 @@ export function ModelsSettings({
         >
           <CodexSpeedControl
             value={shownSpeed}
-            ultrafastSupported={supportsUltrafast(form.model) || savedSpeed?.ultrafast_supported}
+            ultrafastSupported={supportsUltrafast(form.model)}
             onChange={(codexFastMode) => {
               edits.complete();
               setForm((prev) => ({ ...prev, codexFastMode }));
@@ -778,13 +785,13 @@ export function ModelsSettings({
             size="sm"
             variant="outline"
             className="rounded-full"
-            disabled={saving || orderSaving || creatingSaving}
-            reason={presetNameError || (!creating && !dirty ? t("common.noChanges", "No changes to save.")
-              : !selectedProviderConfigured ? t("settings.models.providerSetupRequired")
+            disabled={saving || orderSaving || creatingSaving || presetSaved}
+            reason={presetNameError || (!selectedProviderConfigured ? t("settings.models.providerSetupRequired")
               : modelFieldsMissing && t("settings.models.checkPresetFields", "Check the preset name, provider, model, token limits, and temperature."))}
             onSave={async () => {
-              const saved = await onSave();
-              if (creating && saved) {
+              if (!creating) {
+                await edits.commit();
+              } else if (await onSave()) {
                 setEditorOpen(false);
                 setEditorRowKey(null);
               }
@@ -792,7 +799,7 @@ export function ModelsSettings({
           >
             {saving || creatingSaving
               ? tx("settings.actions.saving", "Saving...")
-              : tx("settings.actions.savePreset", "Save")}
+              : presetSaved ? t("settings.models.presetCreated") : tx("settings.actions.savePreset", "Save")}
           </SettingsSaveButton>
         </div>
       </div>
@@ -810,7 +817,7 @@ export function ModelsSettings({
 
   return (
     <div className="settings-stack">
-      <section>
+      <section data-settings-target="models:presets">
         <SettingsSectionTitle>{t("settings.models.presets")}</SettingsSectionTitle>
         {showMigration ? (
           <SettingsGroup>
@@ -878,6 +885,8 @@ export function ModelsSettings({
                         onDragStart={(event) => event.preventDefault()}
                         aria-label={ordered ? `${name}. ${t("settings.models.dragToReorder")}` : name}
                         data-testid={`model-call-order-row-${name}`}
+                        data-settings-target={`models:preset:${name}`}
+                        data-settings-highlight-host=""
                         onPointerDown={(event) => {
                           presetDrag.start(event, key);
                         }}
@@ -1012,6 +1021,8 @@ export function ModelsSettings({
           <SettingsGroup>
             <button
               type="button"
+              data-settings-target="models:new-preset"
+              data-settings-highlight-host=""
               disabled={callOrderBusy}
               aria-label={tx("settings.models.newPreset", "New preset")}
               onClick={(event) => openNewPreset(event.currentTarget)}
@@ -1051,6 +1062,7 @@ export function ModelsSettings({
               type="button"
               variant="link"
               size="sm"
+              data-settings-target="models:new-preset"
               className="mr-auto h-11 gap-2 text-[13px] font-normal text-muted-foreground hover:font-semibold hover:text-orange-700 hover:no-underline dark:hover:text-orange-400 sm:h-9"
               disabled={callOrderBusy}
               onClick={(event) => openNewPreset(event.currentTarget)}
@@ -1059,6 +1071,7 @@ export function ModelsSettings({
             </Button>
           ) : null}
           <Button type="button" variant="link" size="sm"
+            data-settings-target="models:providers"
             className="h-11 shrink-0 text-[13px] font-normal text-muted-foreground hover:font-semibold hover:text-orange-700 hover:no-underline dark:hover:text-orange-400 sm:h-9"
             onClick={(event) => onManageProviders(event.currentTarget)}>
             {t("settings.providers.manageProviders")}
