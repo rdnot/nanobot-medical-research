@@ -117,7 +117,6 @@ class _FakeChannel:
         self.parent = parent
         self.sent_payloads: list[dict] = []
         self.sent_messages: list[_FakeSentMessage] = []
-        self.trigger_typing_calls = 0
         self.typing_enter_hook = None
 
     async def send(self, **kwargs) -> None:
@@ -138,7 +137,6 @@ class _FakeChannel:
 
         class _TypingContext:
             async def __aenter__(self):
-                channel.trigger_typing_calls += 1
                 if channel.typing_enter_hook is not None:
                     await channel.typing_enter_hook()
 
@@ -947,7 +945,7 @@ async def test_native_menu_sync_payload_localizes_descriptions_but_keeps_command
     client = DiscordBotClient(channel, intents=discord.Intents.none())
     await client.setup_hook()
     tree = client.tree
-    locales = {"zh-CN", "zh-TW", "fr", "es-ES", "es-419", "pt-BR", "vi", "ja", "ko", "id"}
+    locales = {"zh-CN", "zh-TW", "fr", "es-ES", "es-419", "pt-BR", "vi", "ja", "ko", "id", "ru"}
     for cmd in tree.get_commands():
         payload = await cmd.get_translated_payload(tree, tree.translator)
         key = f"palette.{cmd.name}.description"

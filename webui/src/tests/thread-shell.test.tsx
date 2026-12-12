@@ -947,6 +947,83 @@ describe("ThreadShell", () => {
     expect(new ComposerDraftStore().get("new:chat", true)).toBeUndefined();
   });
 
+  it("clears the composer immediately on attachment send, recalls failed uploads when empty, and offers toast retry when a new draft is started", async () => {
+    let finishFirstUpload!: () => void;
+    let failFirstUpload!: (error: Error) => void;
+    const client = {
+      ...makeClient(),
+      sendAttachments: vi.fn(() => new Promise<void>((resolve, reject) => {
+        finishFirstUpload = resolve;
+        failFirstUpload = reject;
+      })),
+    };
+    const store = new ComposerDraftStore();
+    store.set("websocket:active-attach", {
+      text: "inspect this clip",
+      sessionMentions: [],
+      quotedContext: null,
+      attachments: [{ path: "/project/demo.mp4", name: "demo.mp4", size: 12, mime: "video/mp4", kind: "video", url: "" }],
+    });
+    render(wrap(client, (
+      <ThreadShell
+        session={session("active-attach")}
+        title="Attachment handoff"
+        draftStore={store}
+        onToggleSidebar={() => {}}
+      />
+    )));
+    await screen.findByTestId("composer-chip");
+    expect(screen.getByRole("textbox")).toHaveValue("inspect this clip");
+
+    // 1. At t=0 on Send, composer clears immediately and stays unlocked while upload is pending.
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(client.sendAttachments).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("textbox")).toHaveValue("");
+    expect(screen.getByRole("textbox")).not.toBeDisabled();
+    expect(screen.queryByTestId("composer-chip")).not.toBeInTheDocument();
+    expect(screen.getByText("inspect this clip")).toBeVisible();
+
+    // 2. Upload failure while composer is empty recalls the single copy back into the composer.
+    await act(async () => {
+      failFirstUpload(new Error("upload interrupted"));
+    });
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("inspect this clip"));
+    expect(within(await screen.findByTestId("composer-chip")).getByRole("button", { name: "demo.mp4" })).toBeVisible();
+    // Recalled out of the thread so there is never a duplicate failed bubble alongside the composer draft.
+    expect(screen.queryAllByText("inspect this clip")).toHaveLength(1);
+    expect(screen.getByRole("alert")).toHaveTextContent("upload interrupted");
+
+    // 3. Re-send, then start typing a new draft in the composer before the upload fails.
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(client.sendAttachments).toHaveBeenCalledTimes(2);
+    const nextInput = screen.getByRole("textbox");
+    expect(nextInput).toHaveValue("");
+    fireEvent.change(nextInput, { target: { value: "follow-up question in progress" } });
+
+    const secondTurnId = (client.sendAttachments.mock.calls[1] as unknown[])[3] as { turnId: string };
+    await act(async () => {
+      client._emitError({
+        kind: "turn_rejected",
+        detail: "attachment_rejected",
+        reason: "temporary 503",
+        chatId: "active-attach",
+        turnId: secondTurnId.turnId,
+      });
+      failFirstUpload(new Error("temporary 503"));
+    });
+    // New composer draft is preserved untouched; failed bubble stays in thread and Toast offers Retry.
+    expect(screen.getByRole("textbox")).toHaveValue("follow-up question in progress");
+    expect(screen.queryByTestId("composer-chip")).not.toBeInTheDocument();
+    const retryBtn = await screen.findByRole("button", { name: "Retry" });
+
+    fireEvent.click(retryBtn);
+    expect(client.sendAttachments).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole("textbox")).toHaveValue("follow-up question in progress");
+    await act(async () => {
+      finishFirstUpload();
+    });
+  });
+
   it("persists regular and new-topic drafts across reloads while excluding temporary chats and scoping quotes per session", async () => {
     for (const temporary of [false, true]) {
       const client = makeClient();
@@ -991,7 +1068,7 @@ describe("ThreadShell", () => {
       await resetThreadSubtest();
 
       const scopeClient = makeClient();
-      const scopedStore: ComposerDraftStore = new Map([
+      const scopedStore = new ComposerDraftStore([
         ["websocket:draft-a", { text: "draft A", attachments: [], sessionMentions: [], quotedContext: "quote A" }],
         ["websocket:draft-b", { text: "draft B", attachments: [], sessionMentions: [], quotedContext: "quote B" }],
       ]);
@@ -1040,9 +1117,12 @@ describe("ThreadShell", () => {
         ? Promise.resolve(httpJson({ schemaVersion: 3, projection: "events", events }))
         : Promise.resolve({ ok: false, status: 404, json: async () => ({}) })));
       render(wrap(client, <ThreadShell session={session("command-history")} title="Command history" onToggleSidebar={() => {}} />));
-      const actions = await findSideActions("Command answer");
-      fireEvent.click(within(actions).getByRole("button", { name: /Worked/ }));
-      await waitFor(() => expect(document.body).toHaveTextContent("Command completed bun run test --token ••••"));
+      await screen.findByText("Command answer");
+      fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
+      await waitFor(() => {
+        const cmd = screen.getByText("bun run test --token ••••");
+        expect(cmd.closest("[data-trajectory-command]")).toHaveTextContent(/^\$\s*bun run test --token ••••/);
+      });
       expect(document.body).not.toHaveTextContent(id);
       expect(document.body).not.toHaveTextContent("secret-value");
       expect(screen.queryByText("older question 0")).not.toBeInTheDocument();
@@ -1103,11 +1183,11 @@ describe("ThreadShell", () => {
       />,
     ));
 
-    const actions = await findSideActions("done");
-    const activity = within(actions).getByRole("button", { name: /Worked/ });
+    await screen.findByText("done");
+    const activity = screen.getByRole("button", { name: /^Worked/ });
     fireEvent.click(activity);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Full activity details could not be loaded.",
+      "Could not load details",
     );
     expect(detailCalls).toBe(1);
 
@@ -1116,7 +1196,7 @@ describe("ThreadShell", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     await waitFor(() => expect(document.body).toHaveTextContent("echo full"));
 
-    fireEvent.click(screen.getByRole("button", { name: /Collapse activity details/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Collapse activity/ }));
     fireEvent.click(activity);
     await act(async () => Promise.resolve());
     expect(detailCalls).toBe(2);
@@ -1170,9 +1250,11 @@ describe("ThreadShell", () => {
       const navDialog = await screen.findByRole("dialog");
       fireEvent.click(within(navDialog).getByRole("button", { name: "Jump to message: Old question" }));
       await screen.findByText("old answer");
-      const actions = await findSideActions("old answer");
-      fireEvent.click(within(actions).getByRole("button", { name: /Worked/ }));
-      await waitFor(() => expect(document.body, String(fragment)).toHaveTextContent("Command completed echo historical"));
+      fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
+      await waitFor(() => {
+        const cmd = screen.getByText("echo historical");
+        expect(cmd.closest("[data-trajectory-command]"), String(fragment)).toHaveTextContent(/^\$\s*echo historical/);
+      });
       expect(detailCalls, String(fragment)).toBe(1);
       expect(document.body, String(fragment)).not.toHaveTextContent(id);
       fireEvent.click(screen.getByRole("button", { name: "Scroll to bottom" }));
@@ -1203,7 +1285,8 @@ describe("ThreadShell", () => {
       render(<ClientProvider client={client} token="tok">
         <ThreadShell session={session("trace-replaced")} title="Trace replacement" onToggleSidebar={() => {}} />
       </ClientProvider>);
-      fireEvent.click(within(await findSideActions("old answer")).getByRole("button", { name: /Worked/ }));
+      await screen.findByText("old answer");
+      fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
       await waitFor(() => expect(readDetail).toHaveBeenCalled());
       thread = newThread;
       act(() => receive({ event: "history_invalidated", chat_id: "trace-replaced" }));
@@ -1211,8 +1294,8 @@ describe("ThreadShell", () => {
       await act(async () => resolveOld(detail("obsolete suffix")));
       expect(screen.getByText("replacement answer")).toBeVisible();
       expect(document.body).not.toHaveTextContent("obsolete suffix");
-      if (!screen.queryByRole("button", { name: /Collapse activity details/ })) {
-        fireEvent.click(within(await findSideActions("replacement answer")).getByRole("button", { name: /Worked/ }));
+      if (!screen.queryByRole("button", { name: /Collapse activity/ })) {
+        fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
       }
       await waitFor(() => expect(document.body).toHaveTextContent("current details"));
       expect(document.body).not.toHaveTextContent("obsolete suffix");
@@ -1242,12 +1325,14 @@ describe("ThreadShell", () => {
       const view = (chatId: string) => wrap(client,
         <ThreadShell session={session(chatId)} title="Detail return" onToggleSidebar={() => {}} />);
       const { rerender } = render(view("detail-return-a"));
-      fireEvent.click(within(await findSideActions("answer-a")).getByRole("button", { name: /Worked/ }));
+      await screen.findByText("answer-a");
+      fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
       await waitFor(() => expect(detailCalls).toBe(1));
       rerender(view("detail-return-b"));
       await screen.findByText("answer-b");
       rerender(view("detail-return-a"));
-      fireEvent.click(within(await findSideActions("answer-a")).getByRole("button", { name: /Worked/ }));
+      await screen.findByText("answer-a");
+      fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
       await waitFor(() => expect(detailCalls).toBe(2));
       await waitFor(() => expect(document.body).toHaveTextContent("echo fresh"));
       await act(async () => resolveOld(httpJson({ message_id: "history-aaaaaaaaaaaaaaaaaaaa", events: [{
@@ -1283,7 +1368,8 @@ describe("ThreadShell", () => {
       const view = (chatId: string) => wrap(client,
         <ThreadShell session={session(chatId)} title={`Trace ${chatId}`} onToggleSidebar={() => {}} />);
       const { rerender } = render(view("trace-failure-a"));
-      fireEvent.click(within(await findSideActions("done-a")).getByRole("button", { name: /Worked/ }));
+      await screen.findByText("done-a");
+      fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
       rerender(view("trace-failure-b"));
       await screen.findByText("done-b");
       await act(async () => rejectDetail(new Error("late failure")));
@@ -1315,7 +1401,8 @@ describe("ThreadShell", () => {
     const view = (chatId: string) => wrap(client,
       <ThreadShell session={session(chatId)} title={`Trace ${chatId}`} onToggleSidebar={() => {}} />);
     const { rerender } = render(view("visible-failure-a"));
-    fireEvent.click(within(await findSideActions("failed-a")).getByRole("button", { name: /Worked/ }));
+    await screen.findByText("failed-a");
+    fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     rerender(view("visible-failure-b"));
     await screen.findByText("cached-b");
@@ -3860,9 +3947,9 @@ describe("ThreadShell", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(screen.getByText("How is it going?")).toBeInTheDocument());
-    expect(screen.getByRole("button", { name: /^Working for / })).toBeInTheDocument();
-    expect(screen.queryByText("Worked for 1s")).not.toBeInTheDocument();
-    expect(screen.queryByRole("status", { name: /^Thinking for / })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Searching web / })).toBeInTheDocument();
+    expect(screen.queryByText("Worked 1s")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: /^Thinking\b/ })).not.toBeInTheDocument();
   });
 
   it("handles foreground visibility refreshes for running, idle, failed-hydration threads, and skips turn_end refetches", async () => {

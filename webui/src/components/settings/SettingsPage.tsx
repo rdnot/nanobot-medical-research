@@ -3,6 +3,7 @@ import { ChevronLeft, RestartIcon } from "@/icons";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogLayoutContext, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { useAutomationDeletion } from "@/components/AutomationDeletion";
 import { PersistentToast } from "@/components/ui/toast";
 import { imageInputPresetFromFocus, type SettingsExitGuard, type SettingsFocusTarget } from "@/components/settings/contracts";
 import { isAppsSection, isCapabilitySection, type AppsSectionKey, type SettingsSectionKey } from "@/components/settings/contracts";
@@ -30,6 +31,7 @@ import {
 import { providerFormFromRow } from "@/components/settings/models/providerForm";
 import { AboutSettings, AppearanceSettings, OverviewSettings } from "@/components/settings/overview/OverviewSettings";
 import { TokenUsageOverview } from "@/components/settings/TokenUsageOverview";
+import { TokenUsagePage } from "@/components/settings/TokenUsagePage";
 import { NotificationSettings } from "@/components/settings/notifications/NotificationSettings";
 import { standaloneSectionTitle } from "@/components/settings/SettingsSidebar";
 import { GatewaySettingsSidebar } from "@/components/settings/GatewaySettingsSidebar";
@@ -42,7 +44,6 @@ import {
 } from "@/components/settings/shared/SettingsControls";
 import { AppsCatalogPage } from "@/components/settings/system/AppsSettings";
 import {
-  AutomationDeleteDialog,
   AutomationEditDialog,
   AutomationsSettings,
 } from "@/components/settings/system/AutomationsSettings";
@@ -152,6 +153,7 @@ export function SettingsPage({
     token,
     transcriptionDirty,
   } = controller;
+  const deletion = useAutomationDeletion();
   const channelSearch = useSettledSearch(channelsQuery);
   const appsSearch = useSettledSearch(systemState.appsQuery);
   const installedSearch = useSettledSearch(skillsSearch.view === "installed" ? skillsSearch.search.value : "");
@@ -315,9 +317,17 @@ export function SettingsPage({
             settings={settings}
             showBrandLogos={localPrefs.brandLogos}
             onSelectSection={selectSection}
-            usageCard={<TokenUsageOverview initialUsage={settings.usage} timeZone={settings.agent.timezone} />}
+            usageCard={
+              <TokenUsageOverview
+                initialUsage={settings.usage}
+                timeZone={settings.agent.timezone}
+                onOpenUsagePage={() => selectSection("usage")}
+              />
+            }
           />
         );
+      case "usage":
+        return <TokenUsagePage initialUsage={settings.usage} timeZone={settings.agent.timezone} />;
       case "about":
         return <AboutSettings settings={settings} />;
       case "notifications":
@@ -652,10 +662,7 @@ export function SettingsPage({
                 systemState.setAutomationDialogError(null);
                 systemState.setAutomationPendingEdit(job);
               }}
-              onRequestDelete={(job) => {
-                systemState.setAutomationDialogError(null);
-                systemState.setAutomationPendingDelete(job);
-              }}
+              onRequestDelete={(job) => deletion.stage(job, () => systemActions.handleAutomationAction("delete", job))}
               onChangeChat={systemActions.handleAutomationChat}
               onManageModels={() => selectSection("models")}
               returnToDetailJob={automationDetailReturn}
@@ -834,16 +841,6 @@ export function SettingsPage({
           confirmed: true,
           installOnly: systemState.nanobotFeatureConfirm?.installOnly,
         })}
-      />
-
-      <AutomationDeleteDialog
-        job={systemState.automationPendingDelete}
-        deleting={systemState.automationAction === `delete:${systemState.automationPendingDelete?.id ?? ""}`}
-        error={systemState.automationPendingDelete ? systemState.automationDialogError : null}
-        onOpenChange={(open) => {
-          if (!open) systemState.setAutomationPendingDelete(null);
-        }}
-        onConfirm={(job) => systemActions.handleAutomationAction("delete", job)}
       />
 
       <AutomationEditDialog

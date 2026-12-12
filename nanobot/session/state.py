@@ -608,6 +608,29 @@ class SessionState:
         for item in fields(Session):
             setattr(draft, item.name, getattr(fresh, item.name))
 
+    @staticmethod
+    def _matches_turn_history(current: Session, baseline: Session) -> bool:
+        if current.message_offset == baseline.message_offset:
+            return current.messages == baseline.messages
+        start = baseline.message_offset - current.message_offset
+        return (start > 0 and current.total_message_count == baseline.total_message_count
+                and current.messages[start:] == baseline.messages)
+
+    def _merge_turn_history(self, current: Session, baseline: Session, draft: Session) -> bool:
+        """Merge transcript edits; return whether the draft can publish its model context."""
+        if self._matches_turn_history(current, baseline):
+            if draft.messages != baseline.messages:
+                current.messages = self._copy_changed_messages(draft.messages, current.messages)
+            return True
+        if draft.messages != baseline.messages:
+            boundary = len(baseline.messages)
+            if draft.messages[:boundary] != baseline.messages or current.messages[:boundary] != baseline.messages:
+                raise SessionConflictError("session history changed")
+            current.messages = current.messages + deepcopy(draft.messages[boundary:])
+            # Neither model saw the joined transcript.
+            current.invalidate_model_context()
+        return False
+
     def _apply_turn(self, draft: Session) -> tuple[Session, int]:
         from nanobot.session.recovery import PENDING_FOLLOWUPS_KEY, acknowledge_pending_followups
 
@@ -625,11 +648,14 @@ class SessionState:
             current.generation != baseline.generation
         ):
             raise SessionConflictError("session was reset")
-        for key in baseline.metadata.keys() | draft.metadata.keys():
-            if key == PENDING_FOLLOWUPS_KEY:
-                # queue_followup owns this journal; a draft may predate its inputs.
-                continue
-            missing = object()
+        metadata_keys = (baseline.metadata.keys() | draft.metadata.keys()) - {PENDING_FOLLOWUPS_KEY}
+        fields_to_merge = ["last_consolidated"]
+        if self._merge_turn_history(current, baseline, draft):
+            fields_to_merge.append("provider_state")
+        else:
+            metadata_keys.discard("_last_usage")
+        missing = object()
+        for key in metadata_keys:
             before = baseline.metadata.get(key, missing)
             after = draft.metadata.get(key, missing)
             if before == after:
@@ -641,17 +667,7 @@ class SessionState:
                 current.metadata.pop(key, None)
             else:
                 current.metadata[key] = deepcopy(after)
-        if draft.messages != baseline.messages:
-            if current.messages == baseline.messages:
-                current.messages = self._copy_changed_messages(draft.messages, before_messages)
-            elif (
-                draft.messages[:len(baseline.messages)] == baseline.messages
-                and current.messages[:len(baseline.messages)] == baseline.messages
-            ):
-                current.messages = current.messages + deepcopy(draft.messages[len(baseline.messages):])
-            else:
-                raise SessionConflictError("session history changed")
-        for name in ("last_consolidated", "provider_state"):
+        for name in fields_to_merge:
             before, after = getattr(baseline, name), getattr(draft, name)
             if before != after:
                 existing = getattr(current, name)
@@ -775,13 +791,26 @@ class SessionState:
         """Commit a recovery decision against the version it classified."""
         await self._submit_draft(session)
 
+    def _checkpoint_matches_history(self, current: Session, baseline: Session) -> bool:
+        if current.policy.persist:
+            if current.revision == baseline.revision:
+                return True
+            # A revision can change for a title edit alone. Compare the same window
+            # as the draft, using the committed snapshot before going back to SQLite.
+            cached = self._cached_view(current.key)
+            if (cached is not None and cached.generation == current.generation
+                    and cached.revision == current.revision and cached.message_offset <= baseline.message_offset):
+                current = cached
+            else:
+                current = self._store.load_message_window(current, baseline.message_offset)
+        return self._matches_turn_history(current, baseline)
+
     async def checkpoint_view(self, draft: Session, payload: Mapping[str, Any]) -> None:
         """Store a turn's recovery boundary without publishing unrelated draft edits."""
         baseline = draft._baseline  # pyright: ignore[reportPrivateUsage]
         generation = baseline.generation if baseline is not None else None
         def commit() -> Session:
             request = deepcopy(dict(payload))
-            provider = deepcopy(draft.provider_state)
 
             def write() -> Session:
                 current = self._load(draft.key, history=False)
@@ -794,7 +823,11 @@ class SessionState:
                 if isinstance(previous, dict) and "summary_checkpoint" in previous:
                     request.setdefault("summary_checkpoint", cast(dict[str, Any], previous)["summary_checkpoint"])
                 current.metadata[_CHECKPOINT_KEY] = request
-                current.provider_state = provider
+                if (
+                    current.provider_state != draft.provider_state and baseline is not None
+                    and self._checkpoint_matches_history(current, baseline)
+                ):
+                    current.provider_state = deepcopy(draft.provider_state)
                 if not current.policy.persist:
                     self._commit(current)
                 else:
@@ -859,8 +892,7 @@ class SessionState:
             if session.generation != expected_generation:
                 raise SessionConflictError("delivery belongs to a replaced session")
             session.add_message("assistant", content, **values)
-            session.provider_state = None
-            session.metadata.pop("_last_usage", None)
+            session.invalidate_model_context()
 
         await self._execute(
             key,
@@ -930,8 +962,7 @@ class SessionState:
             session.commit_summary_checkpoint(
                 summary, insert_at=archive_end, last_active=source.updated_at,
             )
-            session.provider_state = None
-            session.metadata.pop("_last_usage", None)
+            session.invalidate_model_context()
 
         await self._execute(
             source.key,
@@ -1037,8 +1068,12 @@ class SessionState:
         return await self.query_metadata(lambda rows: rows)
 
     async def query_metadata(
-        self, project: Callable[[list[dict[str, Any]]], _T], *, archived: bool | None = None,
-        keys: Sequence[str] | None = None, webui_only: bool = False,
+        self,
+        project: Callable[[list[dict[str, Any]]], _T],
+        *,
+        archived: bool | None = None,
+        keys: Sequence[str] | None = None,
+        key_patterns: Sequence[str] | None = None,
     ) -> _T:
         """Read one committed display snapshot without waiting for active turns.
 
@@ -1049,18 +1084,29 @@ class SessionState:
         context = copy_context()
 
         def read() -> _T:
-            listing = self._store.list_webui_metadata if webui_only else self._store.list_metadata
-            return context.run(project, listing(archived=archived, keys=keys))
+            rows = (
+                self._store.list_metadata(archived=archived, keys=keys)
+                if key_patterns is None
+                else self._store.list_webui_metadata(
+                    archived=archived, keys=keys, key_patterns=key_patterns,
+                )
+            )
+            return context.run(project, rows)
 
         return await self._execute(None, read, operation_name="query_metadata", write=False, barrier=False)
 
     async def project_webui_histories(
-        self, keys: Sequence[str], project: Callable[[Iterator[HistoryReader]], _T], *,
-        listed: Callable[[dict[str, Any]], bool], cancelled: threading.Event,
+        self,
+        keys: Sequence[str],
+        project: Callable[[Iterator[HistoryReader]], _T],
+        *,
+        key_patterns: Sequence[str],
+        listed: Callable[[dict[str, Any]], bool],
+        cancelled: threading.Event,
     ) -> _T:
         """Authorize and project selected catalog entries from the same committed snapshot."""
         def read() -> _T:
-            rows = self._store.list_webui_metadata(keys=keys)
+            rows = self._store.list_webui_metadata(keys=keys, key_patterns=key_patterns)
             allowed = {row['key'] for row in rows if listed(row['metadata'])}
             with self._store.transaction(write=False) as db:
                 return project(HistoryReader(db, key, self._store.path) for key in keys if key in allowed)
@@ -1068,22 +1114,26 @@ class SessionState:
         return await self._execute(None, lambda: self._store.run_read(read, cancelled=cancelled),
                                    operation_name="project_webui_histories", write=False, barrier=False)
 
-    async def webui_history_keys(self) -> list[str]:
+    async def webui_history_keys(self, key_prefix: str) -> list[str]:
         return await self._execute(
-            None, lambda: [key for key, metadata in self._store.list_webui_key_types()
+            None, lambda: [key for key, metadata in self._store.list_webui_key_types(key_prefix)
                            if self._types.public_history(metadata)],
             operation_name="webui_history_keys", write=False, barrier=False,
         )
 
     async def query_webui_catalog(
-        self, project: Callable[[list[dict[str, Any]], list[dict[str, Any]]], _T], *, archived: bool | None = None,
+        self,
+        project: Callable[[list[dict[str, Any]], list[dict[str, Any]]], _T],
+        *,
+        key_patterns: Sequence[str],
+        archived: bool | None = None,
     ) -> _T:
         """Validate global handles and display rows from the same committed snapshot."""
         context = copy_context()
 
         def read() -> _T:
             with self._store.transaction(write=False):
-                rows = self._store.list_webui_metadata(archived=archived)
+                rows = self._store.list_webui_metadata(archived=archived, key_patterns=key_patterns)
                 headers = self._store.list_handle_metadata() if rows else []
             return context.run(project, rows, headers)
 
@@ -1377,8 +1427,7 @@ class SessionState:
                 raise SessionConflictError("restore target is not empty")
             if records:
                 session.messages.extend(records)
-                session.provider_state = None
-                session.metadata.pop("_last_usage", None)
+                session.invalidate_model_context()
             session.metadata.update(values)
             session.updated_at = datetime.now()
             return session

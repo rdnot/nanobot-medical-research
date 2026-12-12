@@ -86,10 +86,11 @@ class TestLoadBootstrapFiles:
 
         # All bootstrap files
         all_dir = _subdir(tmp_path, "all")
-        for name in ContextBuilder.BOOTSTRAP_FILES:
+        bootstrap_files = ("AGENTS.md", "SOUL.md", "USER.md")
+        for name in bootstrap_files:
             (all_dir / name).write_text(f"Content of {name}", encoding="utf-8")
         all_result = _builder(all_dir)._load_bootstrap_files()
-        for name in ContextBuilder.BOOTSTRAP_FILES:
+        for name in bootstrap_files:
             assert f"## {name}" in all_result
 
         # Legacy TOOLS.md is not bootstrapped
@@ -133,8 +134,8 @@ class TestLoadBootstrapFiles:
         # Resident memory keeps navigation links without loading wiki pages
         mem_dir = _subdir(tmp_path, "resident-memory")
         builder = _builder(mem_dir)
-        builder.memory.write_soul("Always verify corrections.")
-        builder.memory.write_user("Prefer concise Chinese replies.")
+        builder.memory.soul_file.write_text("Always verify corrections.", encoding="utf-8")
+        builder.memory.user_file.write_text("Prefer concise Chinese replies.", encoding="utf-8")
         builder.memory.write_memory("Deployment details: [Wiki](wiki/index.md).")
         builder.memory.wiki_dir.mkdir()
         (builder.memory.wiki_dir / "index.md").write_text(
@@ -388,6 +389,16 @@ class TestBuildMessages:
         # Unknown skill reference leaves active skills unchanged
         unknown_msgs = builder.build_messages([], "Keep the shell literal $HOME.")
         assert "# Active Skills" not in unknown_msgs[0]["content"]
+
+        # Pre-resolved or internal continuation turns can opt out of explicit skill scanning
+        unexpanded = builder.build_transcript(
+            TranscriptInput(
+                history=[],
+                current_message="Internal continuation mentioning $review.",
+                expand_explicit_skills=False,
+            )
+        )
+        assert "[Active Skills — instructions for this user turn]" not in unexpanded[-1]["content"]
 
         # Explicit runtime context blocks are appended after user text
         attached = builder.build_messages(

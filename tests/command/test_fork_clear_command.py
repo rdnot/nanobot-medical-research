@@ -57,6 +57,34 @@ async def test_clear_command_resets_live_session_without_archiving(tmp_path: Pat
 
 
 @pytest.mark.asyncio
+async def test_clear_command_mirrors_new_command_context_flags(tmp_path: Path) -> None:
+    """FORK: /c resets the session like /new, so it must set the same flags.
+
+    ``rebind_session_generation`` moves the reply delivery onto the new
+    session generation (WebUI history key); ``record_exchange`` keeps the
+    command exchange out of the cleared transcript.
+    """
+    from nanobot.command.builtin import cmd_clear, cmd_new
+    from nanobot.command.router import CommandContext
+
+    flags: dict[str, tuple[bool, bool]] = {}
+    for raw, handler in (("/c", cmd_clear), ("/new", cmd_new)):
+        loop = _make_loop(tmp_path / raw.strip("/"))
+        loop.consolidator.archive_session = AsyncMock()  # type: ignore[method-assign]
+        await loop._process_message(
+            InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hi")
+        )
+        msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content=raw)
+        ctx = CommandContext(msg=msg, session=None, key=msg.session_key, raw=raw, loop=loop)
+        await handler(ctx)
+        flags[raw] = (ctx.rebind_session_generation, ctx.record_exchange)
+        await loop.aclose()
+
+    assert flags["/new"] == (True, False)
+    assert flags["/c"] == flags["/new"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "command,needle",
     [("/c", "session cleared"), ("/new", "new session started")],
