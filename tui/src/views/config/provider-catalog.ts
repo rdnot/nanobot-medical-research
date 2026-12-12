@@ -8,7 +8,7 @@ import type {
   SettingsModelPreset,
   SettingsProvider,
 } from "../../client"
-import type { ProviderGroupKind } from "./types"
+import type { ProviderGroupKind, ProviderTestNotice } from "./types"
 
 const PROVIDER_DISPLAY_RANK = new Map([
   "openai_codex", "github_copilot", "xai_grok",
@@ -294,9 +294,25 @@ export function decodeProviderConnectionTest(payload: unknown): ProviderConnecti
   if (!isRecord(payload)) return null
   return {
     ok: payload.ok === true,
+    verification: typeof payload.verification === "string" ? payload.verification : null,
     modelCount: typeof payload.model_count === "number" ? payload.model_count : 0,
     message: typeof payload.message === "string" ? payload.message : null,
   }
+}
+
+export function providerTestNotice(result: ProviderConnectionTestResult | null): ProviderTestNotice {
+  switch (result?.verification) {
+    case "verified": return { tone: "success", text: "API key verified." }
+    case "reachable": return { tone: "warning", text: "Endpoint reachable, key unverified." }
+    case "unsupported": return { tone: "warning", text: "This endpoint does not support read-only checks." }
+    case "reenter": return { tone: "error", text: "The endpoint changed. Re-enter the key and any saved secrets." }
+    case "unauthorized": return { tone: "error", text: "Check your API key, region and plan." }
+  }
+  if (!result?.ok) return { tone: "error", text: result?.message || "Connection test failed." }
+  const text = result.modelCount > 0
+    ? `Connected (${result.modelCount} models available)`
+    : (result.message || "Connected")
+  return { tone: "success", text }
 }
 
 export function oauthStatusFromCatalog(

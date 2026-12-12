@@ -25,6 +25,8 @@ function provider(overrides: Partial<SettingsProvider>): SettingsProvider {
     apiKeyHint: null,
     apiBase: null,
     defaultApiBase: null,
+    endpointChoices: [],
+    connectionTestSupported: true,
     modelSelectable: true,
     modelCatalog: "official",
     requestApis: ["chat_completions"],

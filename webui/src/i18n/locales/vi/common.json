@@ -572,14 +572,6 @@
           "label": "Ứng dụng CLI",
           "help": "Cho phép cài đặt, quản lý và chạy ứng dụng CLI.\n\nCho phép tác nhân quản lý và chạy ứng dụng dòng lệnh."
         },
-        "tools_my_enable": {
-          "label": "Xem cấu hình",
-          "help": "Cho phép agent xem cấu hình của mình.\n\nCho phép tác nhân xem cấu hình của mình."
-        },
-        "tools_my_allow_set": {
-          "label": "Sửa cấu hình",
-          "help": "Cho phép agent thay đổi cấu hình của mình.\n\nCho phép công cụ tự quản lý cập nhật cấu hình."
-        },
         "tools_exec_timeout": {
           "label": "Thời gian chạy lệnh",
           "help": "Giới hạn thời gian chạy mặc định cho lệnh shell.\n\nĐầu ra và việc chờ đợi không kéo dài giới hạn này. Chọn Không giới hạn thời gian để bỏ giới hạn thời gian chạy."
@@ -768,6 +760,10 @@
     "sidebar": {
       "title": "Cài đặt",
       "ariaLabel": "Mục cài đặt"
+    },
+    "search": {
+      "trigger": "Tìm cài đặt",
+      "placeholder": "Tìm kiếm…"
     },
     "nav": {
       "about": "Giới thiệu",
@@ -1071,7 +1067,38 @@
       "stringValuesRequired": "Dùng giá trị văn bản cho tiêu đề và tham số truy vấn.",
       "maskedSecretMissing": "Không có giá trị bí mật đã lưu tương ứng với phần che này. Nhập giá trị thật hoặc xóa mục này.",
       "providerGroupOAuth": "OAuth",
-      "providerGroupApiKey": "API Key",
+      "providerGroupVendor": "Nhà phát triển mô hình (Khóa API)",
+      "providerGroupPlatform": "Nền tảng suy luận (Khóa API)",
+      "apiKeyRegion": "Khu vực cấp khóa API",
+      "apiProtocol": "Giao thức API",
+      "mainlandChina": "Trung Quốc đại lục",
+      "global": "Quốc tế",
+      "apiEndpoint": "Điểm cuối API",
+      "selectEndpoint": "Chọn điểm cuối",
+      "customUrl": "URL tùy chỉnh",
+      "standardApi": "API tiêu chuẩn",
+      "planKeyHint": "Dùng khóa riêng của gói và kiểm tra các công cụ và mục đích được phép sử dụng.",
+      "beijing": "Bắc Kinh",
+      "sg": "Singapore",
+      "hk": "Hồng Kông",
+      "virginia": "Hoa Kỳ (Virginia)",
+      "eu": "Châu Âu",
+      "us": "Hoa Kỳ",
+      "worldwide": "Toàn cầu",
+      "chooseEndpoint": "Chọn điểm cuối hoặc nhập URL API tùy chỉnh",
+      "connectionTest": {
+        "verified": "Đã xác minh khóa API cho điểm cuối này.",
+        "reachable": "Có thể kết nối nhưng chưa xác minh được khóa.",
+        "unauthorized": "Xác thực thất bại. Hãy kiểm tra khóa API, khu vực và gói dịch vụ.",
+        "forbidden": "Truy cập bị từ chối. Hãy kiểm tra quyền của khóa và giới hạn khu vực.",
+        "rateLimited": "Quá nhiều yêu cầu. Vui lòng thử lại sau.",
+        "unsupported": "Không hỗ trợ xác minh chỉ đọc. Hãy kiểm tra URL API.",
+        "invalid": "Hãy kiểm tra URL API, khóa và cài đặt nâng cao.",
+        "reenter": "URL đã thay đổi. Hãy nhập lại khóa và thông tin xác thực đã lưu.",
+        "networkError": "Hãy kiểm tra URL, mạng và cài đặt proxy.",
+        "timeout": "Kết nối đã hết thời gian chờ. Vui lòng thử lại sau.",
+        "failed": "Kiểm tra kết nối thất bại. Vui lòng thử lại sau."
+      },
       "providerGroupLocal": "Cục bộ",
       "searchPlaceholder": "Tìm nhà cung cấp",
       "noMatches": "Không có nhà cung cấp phù hợp",
@@ -2162,12 +2189,10 @@
       "sendingMessage": "Đang gửi tin nhắn",
       "sentMessage": "Đã gửi tin nhắn",
       "sendMessageFailed": "Gửi thất bại",
-      "updatingAgentSettings": "Đang cập nhật cài đặt",
-      "updatedAgentSettings": "Đã cập nhật cài đặt",
       "updateAgentSettingsFailed": "Cập nhật cài đặt thất bại",
-      "checkingAgentSettings": "Đang xem cài đặt",
-      "checkedAgentSettings": "Đã xem cài đặt",
-      "checkAgentSettingsFailed": "Xem cài đặt thất bại",
+      "inspectingRuntime": "Đang kiểm tra môi trường chạy",
+      "inspectedRuntime": "Đã kiểm tra môi trường chạy",
+      "inspectRuntimeFailed": "Không thể kiểm tra môi trường chạy",
       "schedulingAutomation": "Đang tạo lịch chạy",
       "scheduledAutomation": "Đã tạo lịch chạy",
       "scheduleAutomationFailed": "Tạo lịch chạy thất bại",

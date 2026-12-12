@@ -572,14 +572,6 @@
           "label": "CLI 應用",
           "help": "允許安裝、管理和執行 CLI 應用"
         },
-        "tools_my_enable": {
-          "label": "檢視配置",
-          "help": "允許智慧體檢視自身配置"
-        },
-        "tools_my_allow_set": {
-          "label": "修改配置",
-          "help": "允許智慧體修改自身配置"
-        },
         "tools_exec_timeout": {
           "label": "執行上限",
           "help": "Shell 命令的預設執行上限\n\n命令輸出或繼續等待都不會延長此上限。選擇「不限時」可取消執行時限。"
@@ -768,6 +760,10 @@
     "sidebar": {
       "title": "設定",
       "ariaLabel": "設定區段"
+    },
+    "search": {
+      "trigger": "搜尋設定",
+      "placeholder": "搜尋…"
     },
     "nav": {
       "about": "關於",
@@ -1071,7 +1067,38 @@
       "stringValuesRequired": "請求標頭和查詢參數的值須使用文字。",
       "maskedSecretMissing": "遮罩沒有對應的已儲存金鑰。請輸入實際值，或刪除該項。",
       "providerGroupOAuth": "OAuth",
-      "providerGroupApiKey": "API Key",
+      "providerGroupVendor": "模型廠商（API Key）",
+      "providerGroupPlatform": "雲端推論平台（API Key）",
+      "apiKeyRegion": "API 金鑰所屬地區",
+      "apiProtocol": "相容協定",
+      "mainlandChina": "中國大陸",
+      "global": "海外",
+      "apiEndpoint": "API 端點",
+      "selectEndpoint": "選擇端點",
+      "customUrl": "自訂網址",
+      "standardApi": "標準 API",
+      "planKeyHint": "請使用方案專屬金鑰，並確認方案允許的工具與使用情境。",
+      "beijing": "北京",
+      "sg": "新加坡",
+      "hk": "香港",
+      "virginia": "美國（維吉尼亞州）",
+      "eu": "歐洲",
+      "us": "美國",
+      "worldwide": "全球",
+      "chooseEndpoint": "選擇端點或輸入自訂 API 網址",
+      "connectionTest": {
+        "verified": "此端點已驗證 API 金鑰。",
+        "reachable": "端點可連線，但無法確認金鑰是否有效。",
+        "unauthorized": "驗證失敗，請核對 API 金鑰、地區和方案。",
+        "forbidden": "存取遭拒，請檢查金鑰權限和地區限制。",
+        "rateLimited": "請求過於頻繁，請稍後再試。",
+        "unsupported": "此端點不支援唯讀驗證，請檢查 API 網址。",
+        "invalid": "請檢查 API 網址、金鑰和進階設定。",
+        "reenter": "網址已變更，請重新輸入金鑰和其他機密資料。",
+        "networkError": "連線失敗，請檢查網址、網路和代理設定。",
+        "timeout": "連線逾時，請稍後再試。",
+        "failed": "連線測試失敗，請稍後再試。"
+      },
       "providerGroupLocal": "本地",
       "searchPlaceholder": "搜尋供應商",
       "noMatches": "沒有符合的供應商",
@@ -2161,12 +2188,10 @@
       "sendingMessage": "傳送訊息",
       "sentMessage": "傳送訊息",
       "sendMessageFailed": "傳送訊息失敗",
-      "updatingAgentSettings": "調整設定",
-      "updatedAgentSettings": "調整設定",
       "updateAgentSettingsFailed": "調整設定失敗",
-      "checkingAgentSettings": "檢視設定",
-      "checkedAgentSettings": "檢視設定",
-      "checkAgentSettingsFailed": "檢視設定失敗",
+      "inspectingRuntime": "正在查看執行環境",
+      "inspectedRuntime": "已查看執行環境",
+      "inspectRuntimeFailed": "無法查看執行環境",
       "schedulingAutomation": "建立排程任務",
       "scheduledAutomation": "建立排程任務",
       "scheduleAutomationFailed": "建立排程任務失敗",

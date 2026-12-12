@@ -572,14 +572,6 @@
           "label": "Apps CLI",
           "help": "Permite instalar, gestionar y ejecutar apps CLI.\n\nPermite al agente gestionar y ejecutar aplicaciones de línea de comandos."
         },
-        "tools_my_enable": {
-          "label": "Ver configuración",
-          "help": "Permite al agente consultar su configuración."
-        },
-        "tools_my_allow_set": {
-          "label": "Editar configuración",
-          "help": "Permite al agente cambiar su configuración.\n\nPermite que la herramienta de autogestión modifique la configuración."
-        },
         "tools_exec_timeout": {
           "label": "Duración de los comandos",
           "help": "Límite de duración predeterminado para los comandos de shell.\n\nLa salida y la espera no amplían este límite. Elige Sin límite de tiempo para eliminar el límite de duración."
@@ -768,6 +760,10 @@
     "sidebar": {
       "title": "Ajustes",
       "ariaLabel": "Secciones de ajustes"
+    },
+    "search": {
+      "trigger": "Buscar ajustes",
+      "placeholder": "Buscar…"
     },
     "nav": {
       "about": "Acerca de",
@@ -1071,7 +1067,38 @@
       "stringValuesRequired": "Usa valores de texto en cabeceras y parámetros de consulta.",
       "maskedSecretMissing": "No hay un secreto guardado que corresponda a esta máscara. Introduce el valor real o elimina la entrada.",
       "providerGroupOAuth": "OAuth",
-      "providerGroupApiKey": "API Key",
+      "providerGroupVendor": "Desarrolladores de modelos (Clave de API)",
+      "providerGroupPlatform": "Plataformas de inferencia (Clave de API)",
+      "apiKeyRegion": "Región de la clave de API",
+      "apiProtocol": "Protocolo de API",
+      "mainlandChina": "China continental",
+      "global": "Global",
+      "apiEndpoint": "Endpoint de API",
+      "selectEndpoint": "Seleccionar un endpoint",
+      "customUrl": "URL personalizada",
+      "standardApi": "API estándar",
+      "planKeyHint": "Usa la clave de tu plan y comprueba qué herramientas y usos permite.",
+      "beijing": "Pekín",
+      "sg": "Singapur",
+      "hk": "Hong Kong",
+      "virginia": "EE. UU. (Virginia)",
+      "eu": "Europa",
+      "us": "EE. UU.",
+      "worldwide": "Todo el mundo",
+      "chooseEndpoint": "Selecciona un endpoint o introduce una URL de API personalizada",
+      "connectionTest": {
+        "verified": "Clave de API verificada para este endpoint.",
+        "reachable": "Se pudo conectar, pero no verificar la clave.",
+        "unauthorized": "Falló la autenticación. Comprueba la clave, la región y el plan.",
+        "forbidden": "Acceso denegado. Revisa los permisos de la clave y las restricciones regionales.",
+        "rateLimited": "Demasiadas solicitudes. Inténtalo más tarde.",
+        "unsupported": "La verificación de solo lectura no está disponible. Revisa la URL de la API.",
+        "invalid": "Comprueba la URL, la clave y los ajustes avanzados.",
+        "reenter": "La URL ha cambiado. Vuelve a introducir la clave y las demás credenciales guardadas.",
+        "networkError": "Revisa la URL, la red y el proxy.",
+        "timeout": "Se agotó el tiempo de conexión. Inténtalo más tarde.",
+        "failed": "La prueba de conexión falló. Inténtalo más tarde."
+      },
       "providerGroupLocal": "Local",
       "searchPlaceholder": "Buscar proveedores",
       "noMatches": "Ningún proveedor coincide con esta búsqueda",
@@ -2162,12 +2189,10 @@
       "sendingMessage": "Enviando mensaje",
       "sentMessage": "Mensaje enviado",
       "sendMessageFailed": "Error al enviar",
-      "updatingAgentSettings": "Actualizando ajustes",
-      "updatedAgentSettings": "Ajustes actualizados",
       "updateAgentSettingsFailed": "Error al actualizar ajustes",
-      "checkingAgentSettings": "Revisando ajustes",
-      "checkedAgentSettings": "Ajustes revisados",
-      "checkAgentSettingsFailed": "Error al revisar ajustes",
+      "inspectingRuntime": "Consultando el entorno",
+      "inspectedRuntime": "Entorno consultado",
+      "inspectRuntimeFailed": "Error al consultar el entorno",
       "schedulingAutomation": "Creando programación",
       "scheduledAutomation": "Programación creada",
       "scheduleAutomationFailed": "Error al crear programación",

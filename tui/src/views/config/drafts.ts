@@ -171,9 +171,9 @@ export function buildProviderTestPayload(
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     provider: provider ? provider.name : "custom",
+    api_base: draft.apiBase.trim(),
     use_proxy: draft.useProxy,
   }
-  if (draft.apiBase.trim()) payload.api_base = draft.apiBase.trim()
   if (draft.apiKeyEdited && draft.apiKey.trim()) payload.api_key = draft.apiKey.trim()
   return payload
 }
@@ -410,6 +410,6 @@ export function formatApiLabel(api: string | null): string {
   if (!api) return "Auto"
   if (api === "responses") return "Responses"
   if (api === "chat_completions") return "Chat Completions"
-  if (api === "messages") return "Messages"
+  if (api === "anthropic_messages") return "Messages"
   return api
 }

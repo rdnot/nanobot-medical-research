@@ -737,6 +737,7 @@ interface ProviderModelInfo {
   reasoning_efforts?: string[];
   default_reasoning_effort?: string;
   supports_backend_search?: boolean;
+  supports_ultrafast?: boolean | null;
   api?: ModelAPIConfig | null;
 }
 
@@ -767,6 +768,9 @@ export interface ProviderModelsPayload {
 }
 
 export interface ProviderConnectionTestRequest {
+  api?: ModelAPIConfig | null;
+  extraHeaders?: string;
+  extraQuery?: string;
   provider: string;
   apiKey?: string;
   apiBase?: string;
@@ -774,6 +778,8 @@ export interface ProviderConnectionTestRequest {
 }
 
 export interface ProviderConnectionTestPayload {
+  verification?: "verified" | "reachable" | "unauthorized" | "forbidden" | "rateLimited" | "unsupported"
+    | "invalid" | "reenter" | "networkError" | "timeout" | "failed" | null;
   provider: string;
   status:
     | "ok"
@@ -915,7 +921,21 @@ export interface SettingsPayload extends RestartState {
     is_custom?: boolean;
     configured: boolean;
     auth_type?: "api_key" | "oauth";
+    is_inference_platform?: boolean;
+    endpoint_presets?: {
+      family?: string;
+      protocol?: string;
+      recommended?: boolean;
+      require_selection: boolean;
+      choices: Array<{
+        region: string;
+        plan: string;
+        api_base: string;
+        aliases: string[];
+      }>;
+    };
     api_key_required?: boolean;
+    connection_test_supported?: boolean;
     api_key_hint?: string | null;
     api_base?: string | null;
     default_api_base?: string | null;
