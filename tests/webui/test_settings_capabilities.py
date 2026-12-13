@@ -158,7 +158,7 @@ def test_native_json_mutation_params_fast_path_and_strict_type_rejection() -> No
             "useJinaReader": False,
         }),
     )
-    assert (web_changed, web_restart) == (True, True)
+    assert (web_changed, web_restart) == (True, False)  # FORK: use_jina_reader defaults False — False→False = no restart
     assert config.tools.web.search.max_results == 6
     assert config.tools.web.search.timeout == 45
     assert config.tools.web.fetch.use_jina_reader is False
