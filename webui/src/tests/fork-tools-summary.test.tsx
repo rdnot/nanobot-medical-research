@@ -140,11 +140,16 @@ describe("fork tools summary", () => {
   });
 
   it("never folds the summary text into the answer message", () => {
-    const messages = projectThreadEvents([...base, summary, end]);
-    const answers = messages.filter((m) => m.role === "assistant" && m.kind !== "tools_summary");
-    expect(answers).toHaveLength(1);
-    expect(answers[0].content).toBe("All done.");
-    expect(answers[0].content).not.toContain("Tools used:");
+    const answers = (events: ThreadProjectionEvent[]) => projectThreadEvents(events)
+      .filter((m) => m.role === "assistant" && m.kind !== "tools_summary");
+    const withSummary = answers([...base, summary, end]);
+    // Upstream keeps the pre-tool reasoning carrier as its own empty-content assistant
+    // row; the summary must leave every non-summary assistant row exactly as it was.
+    expect(withSummary.map((m) => m.content)).toEqual(answers([...base, end]).map((m) => m.content));
+    const replies = withSummary.filter((m) => m.content.trim());
+    expect(replies).toHaveLength(1);
+    expect(replies[0].content).toBe("All done.");
+    for (const m of withSummary) expect(m.content).not.toContain("Tools used:");
   });
 
   it("does not offer answer-level fork on the summary bubble", () => {
