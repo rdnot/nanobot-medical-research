@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import urlparse
+from uuid import uuid4
 
 import pytest
 import typer
@@ -1329,6 +1330,9 @@ def test_make_provider_custom_and_dynamic_providers() -> None:
 def test_agent_cli_options_config_and_workspace_resolution(tmp_path: Path, monkeypatch) -> None:
     from nanobot.config import loader
 
+    repo_root = Path(__file__).resolve().parents[2]
+    monkeypatch.chdir(tmp_path)
+
     # --help exposes workspace, config, and theme options.
     help_result = runner.invoke(app, ["agent", "--help"])
     assert help_result.exit_code == 0
@@ -1364,20 +1368,25 @@ def test_agent_cli_options_config_and_workspace_resolution(tmp_path: Path, monke
         assert rt["load_config"].call_args.args == (config_path.resolve(),)
 
     # -w overrides workspace for both absolute and relative paths.
-    for i, workspace_path in enumerate((Path("/tmp/agent-workspace"), Path("relative-agent-workspace"))):
+    abs_workspace = tmp_path / "abs-agent-workspace"
+    rel_workspace = Path(f"relative-workspace-{uuid4().hex}")
+    for i, workspace_path in enumerate((abs_workspace, rel_workspace)):
         with _mock_agent_runtime(tmp_path / f"ws_override_{i}") as rt:
             result = runner.invoke(app, ["agent", "-m", "hello", "-w", str(workspace_path)])
             assert result.exit_code == 0, workspace_path
             assert rt["config"].agents.defaults.workspace == str(workspace_path)
             assert rt["sync_templates"].call_args.args == (workspace_path,)
             assert rt["from_config"].call_args.args[0].workspace_path == workspace_path
+    assert abs_workspace.is_dir()
+    assert (tmp_path / rel_workspace).is_dir()
+    assert not (repo_root / rel_workspace).exists()
 
     # -w wins over config workspace when combined with -c.
     with monkeypatch.context() as mp, _mock_agent_runtime(tmp_path / "ws_wins") as rt:
         config_path = tmp_path / "ws_wins" / "agent-config.json"
         config_path.write_text("{}", encoding="utf-8")
         mp.setattr(loader, "_current_config_path", None)
-        workspace_path = Path("/tmp/agent-workspace")
+        workspace_path = tmp_path / "ws_wins_workspace"
         result = runner.invoke(app, ["agent", "-m", "hello", "-c", str(config_path), "-w", str(workspace_path)])
         assert result.exit_code == 0
         assert rt["load_config"].call_args.args == (config_path.resolve(),)
@@ -1583,7 +1592,8 @@ def test_heartbeat_task_detection_and_target_selection() -> None:
     assert target == ("websocket", "active")
 
 
-def test_heartbeat_empty_response_is_not_evaluated(monkeypatch, tmp_path: Path) -> None:
+def test_heartbeat_and_dream_record_failures_without_delivery(monkeypatch, tmp_path: Path) -> None:
+    from nanobot.agent.dream import DreamResult
     from nanobot.cron.service import CronService
 
     cases: list[tuple[TurnFailureNotice | None, str | None]] = [
@@ -1673,14 +1683,19 @@ def test_heartbeat_empty_response_is_not_evaluated(monkeypatch, tmp_path: Path) 
             result = runner.invoke(app, ["gateway", "--config", str(config_file)])
 
             assert isinstance(result.exception, _StopGatewayError), expected_error
-            assert asyncio.run(cron.run_job("heartbeat")), expected_error
+            dream = AsyncMock(return_value=DreamResult(error=expected_error))
+            mp.setattr("nanobot.agent.dream.run_dream", dream)
+            expected_status = "error" if expected_error else "ok"
+            for job_id in ("heartbeat", "dream"):
+                assert asyncio.run(cron.run_job(job_id)), job_id
+                job = CronService(cron.store_path).get_job(job_id)
+                assert job is not None
+                (run,) = job.state.run_history
+                assert run.status == job.state.last_status == expected_status, job_id
+                assert run.error == job.state.last_error == expected_error, job_id
             direct.assert_awaited_once()
+            dream.assert_awaited_once()
             bus.publish_outbound.assert_not_awaited()
-            job = cron.get_job("heartbeat")
-            assert job is not None
-            (run,) = job.state.run_history
-            assert run.status == ("error" if expected_error else "ok"), expected_error
-            assert run.error == expected_error
 
 
 # ---------------------------------------------------------------------------
@@ -2859,6 +2874,13 @@ def test_gateway_cron_job_dispatch_unbound_and_bound_sessions(monkeypatch, tmp_p
         assert msg.metadata[CRON_DEFER_UNTIL_IDLE_META] is True
         assert [record["status"] for _rid, record in seen["run_records"]] == ["queued", "ok"]
         assert seen["run_records"][0][0] == seen["run_records"][1][0]
+
+        for name in ("heartbeat", "dream"):
+            ws_job.name = name
+            response = asyncio.run(cron.on_job(ws_job))
+            assert isinstance(response, CronRunResult)
+            assert response.response == "Checked the repo."
+            assert seen["cron_msg"].metadata[CRON_TRIGGER_META]["job_name"] == name
 
         origin_cases = [
             (

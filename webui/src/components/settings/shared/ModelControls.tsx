@@ -16,24 +16,12 @@ import { providerBrand } from "@/lib/provider-brand";
 import { PROVIDER_ICONS } from "@/lib/provider-icons";
 import type { ProviderModelsPayload, SettingsPayload } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import {
+  DEFERRED_MODEL_LIST_PROVIDERS,
+  DEFERRED_MODEL_LIST_QUERY_MIN_LENGTH,
+} from "../../../../../packages/client-events/provider-catalog";
 
 export { formatContextWindow, formatModelContextWindow } from "@/lib/model-context-format";
-
-const DEFERRED_MODEL_LIST_PROVIDERS = new Set([
-  "aihubmix",
-  "aimlapi_gateway",
-  "byteplus",
-  "byteplus_coding_plan",
-  "huggingface",
-  "modelscope",
-  "novita",
-  "openrouter",
-  "orcarouter",
-  "siliconflow",
-  "volcengine",
-  "volcengine_coding_plan",
-]);
-const DEFERRED_MODEL_LIST_QUERY_MIN_LENGTH = 2;
 
 export function normalizeContextWindowTokens(value: number | null | undefined): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 200_000;
@@ -115,8 +103,7 @@ export function ProviderPicker({
           type="button"
           disabled={disabled}
           className={cn(
-            "w-full justify-between rounded-full border-input bg-background text-[13px] font-normal shadow-none",
-            "settings-hover focus-visible:ring-2 focus-visible:ring-ring",
+            "w-full rounded-full font-normal",
             disabled && "text-muted-foreground",
           )}
         >
@@ -394,7 +381,7 @@ export function ModelIdPicker({
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverAnchor asChild>
         <div className="group relative w-full">
-          <span className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2">
+          <span className="pointer-events-none absolute start-3 top-1/2 z-10 -translate-y-1/2">
             <ProviderPickerIcon
               provider={effectiveProvider}
               showBrandLogos={showProviderLogos}
@@ -462,7 +449,7 @@ export function ModelIdPicker({
           if (event.target === searchInputRef.current) event.preventDefault();
           else restoreInputOnClose.current = false;
         }}
-        className="w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-2rem)] p-1.5"
+        className="flex w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-2rem)] flex-col p-1.5"
       >
 
         {showCatalogNotice ? (

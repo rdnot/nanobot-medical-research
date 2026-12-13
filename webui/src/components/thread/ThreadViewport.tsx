@@ -17,6 +17,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useMessageEditing } from "@/components/thread/MessageEditing";
 import { PromptRail } from "@/components/thread/PromptRail";
 import { matchHistoryRow, type HistoryRowIdentity } from "@/components/thread/history-row-identity";
+import type { QuoteSelection } from "./AssistantSelectionAction";
 import { SubagentThreadMessages } from "@/components/thread/SubagentTaskResults";
 import { DiagramScope } from "@/components/markdown-diagrams/context";
 import { DiffViewportContext } from "./activity/DiffViewportContext";
@@ -32,8 +33,11 @@ import { Button } from "@/components/ui/button";
 import { MOTION_SPRINGS } from "@/components/ui/motion-presets";
 import { useMotionAllowed } from "@/components/ui/motion-primitives";
 import {
+  cachedUserPromptAnchors,
   findPromptElement,
   promptTop,
+  type PromptAnchor,
+  type PromptAnchorCache,
 } from "@/components/thread/promptNavigation";
 import { useLiquidGlass } from "@/lib/liquid-glass";
 import { cn } from "@/lib/utils";
@@ -82,7 +86,8 @@ interface ThreadViewportProps {
   onLoadTraceDetails?: (refs: string[]) => void | Promise<void>;
   onOpenFilePreview?: (path: string) => void;
   onForkFromMessage?: (beforeUserIndex: number) => void;
-  onQuoteSelection?: (text: string) => void;
+  quotedUnits?: ReadonlySet<string>;
+  onQuoteSelection?: QuoteSelection;
 }
 
 const NEAR_BOTTOM_PX = 48;
@@ -97,6 +102,7 @@ const SESSION_HANDOFF_ENTER_DURATION_MS = 140;
 const SESSION_HANDOFF_OPACITY = 0.82;
 export const INITIAL_HISTORY_WINDOW = 120;
 export const HISTORY_WINDOW_INCREMENT = 120;
+const EMPTY_PROMPTS: PromptAnchor[] = [];
 
 interface HistoryScrollAnchor {
   identity: HistoryRowIdentity;
@@ -330,6 +336,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
   onLoadTraceDetails,
   onOpenFilePreview,
   onForkFromMessage,
+  quotedUnits,
   onQuoteSelection,
 }, ref) {
   const { t } = useTranslation();
@@ -651,12 +658,12 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
     const marker = bottomRef.current;
     const behavior: ScrollBehavior = smooth ? "smooth" : "auto";
     if (el) {
-      const top = Math.max(0, el.scrollHeight - el.clientHeight);
+      const top = contentEndTop(el, marker);
       if (smooth) {
         const result = threadMotionRef.current?.navigateLatestTo(top);
         setNavigatingToBottom(result === "started" || result === "retargeted");
       } else {
-        threadMotionRef.current?.jumpTo(contentEndTop(el, marker));
+        threadMotionRef.current?.jumpTo(top);
       }
     } else if (marker) {
       marker.scrollIntoView({ block: "end", behavior });
@@ -729,24 +736,62 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
     return true;
   }, [resetHistoryHeader]);
 
+  const promptJumpStateRef = useRef({
+    historyWindow,
+    latestMessages,
+    messages,
+    navigation,
+  });
+  promptJumpStateRef.current = {
+    historyWindow,
+    latestMessages,
+    messages,
+    navigation,
+  };
+
   const jumpToUserPrompt = useCallback((promptId: string) => {
+    const {
+      historyWindow: currentHistoryWindow,
+      latestMessages: currentLatestMessages,
+      messages: currentMessages,
+      navigation: currentNavigation,
+    } = promptJumpStateRef.current;
     // A local destination also supersedes an in-flight remote jump.
-    navigation?.cancel();
+    currentNavigation?.cancel();
     pendingPromptJumpRef.current = null;
     if (navigateToVisiblePrompt(promptId)) return;
-    if (navigation?.prompts.some((prompt) => prompt.id === promptId && prompt.cursor)) {
+    if (currentNavigation?.prompts.some((prompt) => prompt.id === promptId && prompt.cursor)) {
       threadMotionRef.current?.takeUserControl();
-      navigation.jump(promptId);
+      currentNavigation.jump(promptId);
       return;
     }
-    const localMessages = historyWindow ? latestMessages : messages;
+    const localMessages = currentHistoryWindow ? currentLatestMessages : currentMessages;
     const index = localMessages.findIndex((message) => message.id === promptId);
     if (index < 0) return;
-    if (historyWindow) navigation?.latest();
+    if (currentHistoryWindow) currentNavigation?.latest();
     threadMotionRef.current?.takeUserControl();
     pendingPromptJumpRef.current = promptId;
     setVisibleMessageCount((count) => Math.max(count, localMessages.length - index));
-  }, [historyWindow, latestMessages, messages, navigateToVisiblePrompt, navigation]);
+  }, [navigateToVisiblePrompt]);
+
+  const fallbackPromptAnchorCacheRef = useRef<PromptAnchorCache | null>(null);
+  const suppliedPrompts = navigation?.prompts;
+  const fallbackPrompts = useMemo(
+    () => (suppliedPrompts ? EMPTY_PROMPTS : cachedUserPromptAnchors(fallbackPromptAnchorCacheRef, messages)),
+    [messages, suppliedPrompts],
+  );
+  const railPrompts = suppliedPrompts ?? fallbackPrompts;
+  // Assistant token updates do not change which user elements need observation.
+  const railUserIds = useMemo(() => {
+    let ids = "";
+    for (let index = 0; index < messages.length; index += 1) {
+      const message = messages[index];
+      if (message.role === "user") {
+        ids = ids ? `${ids}\n${message.id}` : message.id;
+      }
+    }
+    return ids;
+  }, [messages]);
 
   useLayoutEffect(() => {
     if (!navigation?.target) return;
@@ -789,19 +834,10 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
 
   useLayoutEffect(() => {
     const updateKeyboardInset = () => {
-      const composerDock = composerDockRef.current;
-      const next = readSoftKeyboardInsetBottom(composerDock);
-      const active = document.activeElement;
-      const composerFocused =
-        hasMessages
-        && isKeyboardEditableElement(active)
-        && Boolean(composerDock?.contains(active));
+      const next = readSoftKeyboardInsetBottom(composerDockRef.current);
       setKeyboardInsetBottom((current) =>
         Math.abs(current - next) < 1 ? current : next,
       );
-      if (composerFocused && !isStreaming && !anchoredTurnIdRef.current) {
-        scrollToBottom(false, { force: true });
-      }
     };
     updateKeyboardInset();
     const viewport = window.visualViewport;
@@ -817,7 +853,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
       document.removeEventListener("focusin", updateKeyboardInset);
       document.removeEventListener("focusout", updateKeyboardInset);
     };
-  }, [hasMessages, isStreaming, scrollToBottom]);
+  }, []);
 
   useLayoutEffect(() => {
     if (lastConversationKeyRef.current === conversationIdentity) return;
@@ -1101,7 +1137,8 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
       setAtHistoryTop(el.scrollTop <= 1);
       if (el.scrollTop > 1) historySpringRef.current?.leaveBoundary();
       const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-      const near = distance < NEAR_BOTTOM_PX;
+      const contentDistance = contentEndTop(el, bottomRef.current) - el.scrollTop;
+      const near = contentDistance < NEAR_BOTTOM_PX;
       // A detached history page's bottom is not the live tail.
       const owner = threadMotionRef.current?.observeScroll(near && !deps.historyWindow) ?? "automatic";
       if (threadMotionRef.current?.snapshot().mode !== "navigating-latest") setNavigatingToBottom(false);
@@ -1435,6 +1472,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
                   onLoadTraceDetails={onLoadTraceDetails}
                   onOpenFilePreview={onOpenFilePreview}
                   onForkFromMessage={onForkFromMessage}
+                  quotedUnits={quotedUnits}
                   onQuoteSelection={onQuoteSelection}
                   onActivityToggle={yieldCameraToUser}
                 />
@@ -1515,8 +1553,8 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
 
       {hasMessages && !smallScreen ? (
         <PromptRail
-          messages={messages}
-          prompts={navigation?.prompts}
+          prompts={railPrompts}
+          userIds={railUserIds}
           scrollRef={scrollRef}
           navigationFrame={navigationFrame}
           onJumpToPrompt={jumpToUserPrompt}

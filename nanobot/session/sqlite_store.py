@@ -28,6 +28,7 @@ from nanobot.session.manager import (
     metadata_title,
 )
 from nanobot.session.model_selection import SESSION_MODEL_KEYS, SessionModelPreset
+from nanobot.session.sqlite_archive import decode_object as _object
 from nanobot.session.summary import is_summary_checkpoint
 from nanobot.session.types import PARENT_SESSION_KEY, SESSION_TYPE_KEY
 
@@ -54,13 +55,6 @@ _SUBAGENT_METADATA_QUERY = f"""{_METADATA_SELECT} WHERE {_SUBAGENT_ORIGIN_FILTER
 
 def _encode(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-
-
-def _object(value: str | bytes) -> dict[str, Any]:
-    parsed: object = json.loads(sqlite_archive.inflate(value) if isinstance(value, bytes) else value)
-    if not isinstance(parsed, dict):
-        raise ValueError("stored session record must be an object")
-    return cast(dict[str, Any], parsed)
 
 
 def _create_schema_v1(db: sqlite3.Connection) -> None:
@@ -379,14 +373,22 @@ class SqliteSessionStore:
             )])
 
     def has_unarchived_messages(self, key: str) -> bool:
-        """Check the indexed suffix without loading the archived transcript."""
+        """Check the indexed suffix without rescanning an idle checkpoint's retained tail."""
         with self.transaction(write=False) as db:
+            header = db.execute(
+                """SELECT s.last_archived, json_extract(s.metadata, '$._last_summary.captured_end'), m.position + 1
+                   FROM sessions s JOIN messages m ON m.session_key=s.key
+                   WHERE s.key=? ORDER BY m.position DESC LIMIT 1""", (key,),
+            ).fetchone()
+            if header is None:
+                return False
+            start, captured_end, total = header
+            # A partial checkpoint contains the marker and at least one retained row.
+            if isinstance(captured_end, int) and start + 1 < captured_end <= total:
+                start = captured_end
             for row in db.execute(
-                """SELECT record FROM messages
-                   WHERE session_key=? AND position >= (
-                       SELECT last_archived FROM sessions WHERE key=?
-                   ) ORDER BY position""",
-                (key, key),
+                "SELECT record FROM messages WHERE session_key=? AND position>=? ORDER BY position",
+                (key, start),
             ):
                 message = _object(row[0])
                 if not message.get("_command") and not is_summary_checkpoint(message):
@@ -394,9 +396,7 @@ class SqliteSessionStore:
             return False
 
     @staticmethod
-    def _write_metadata(db: sqlite3.Connection, key: str, values: dict[str, Any], *, bump_revision: bool = True) -> None:
-        metadata = dict(values)
-        checkpoint = metadata.pop(_CHECKPOINT, None)
+    def _write_checkpoint(db: sqlite3.Connection, key: str, checkpoint: object) -> None:
         if checkpoint is None:
             db.execute("DELETE FROM checkpoints WHERE session_key=?", (key,))
         else:
@@ -404,6 +404,11 @@ class SqliteSessionStore:
                 "INSERT INTO checkpoints (session_key, record) VALUES (?, ?) ON CONFLICT(session_key) DO UPDATE SET record=excluded.record",
                 (key, _encode(checkpoint)),
             )
+
+    @classmethod
+    def _write_metadata(cls, db: sqlite3.Connection, key: str, values: dict[str, Any], *, bump_revision: bool = True) -> None:
+        metadata = dict(values)
+        cls._write_checkpoint(db, key, metadata.pop(_CHECKPOINT, None))
         for kind in _INPUTS:
             inputs = metadata.pop(kind, [])
             if not isinstance(inputs, list):
@@ -423,14 +428,22 @@ class SqliteSessionStore:
         *,
         existing_preview: str = "",
         existing_visible: str | None = None,
+        encoded_suffix: Sequence[str] = (),
+        suffix_start: int = 0,
     ) -> tuple[str, str | None]:
         offset = session.message_offset
         preview = existing_preview if offset > 0 else ""
         if not preview and offset < 200:
             fallback = ""
             scanned_chars = 0
-            for message in session.messages[: 200 - offset]:
-                scanned_chars += len(_encode(message)) + 1
+            for index, message in enumerate(session.messages[: 200 - offset]):
+                encoded_index = index - suffix_start
+                encoded = (
+                    encoded_suffix[encoded_index]
+                    if 0 <= encoded_index < len(encoded_suffix)
+                    else _encode(message)
+                )
+                scanned_chars += len(encoded) + 1
                 if scanned_chars > 1_000_000:
                     break
                 if is_hidden_history_message(message):
@@ -457,7 +470,8 @@ class SqliteSessionStore:
             raise ValueError("partial session cannot overwrite omitted prefix")
         if not offset <= message_start <= total:
             raise ValueError("invalid message suffix boundary")
-        records = [_encode(message) for message in session.messages[message_start - offset:]]
+        suffix_start = message_start - offset
+        records = [_encode(message) for message in session.messages[suffix_start:]]
         provider = _encode(session.provider_state.to_private_record()) if session.provider_state else None
         with self.transaction() as db:
             row = db.execute(
@@ -480,6 +494,7 @@ class SqliteSessionStore:
             preview, last_visible = self._message_list_summary(
                 session, existing_preview=row["preview"] if row and offset else "",
                 existing_visible=row["visible_updated_at"] if row and offset else None,
+                encoded_suffix=records, suffix_start=suffix_start,
             )
             db.execute("UPDATE sessions SET updated_at=?, provider_state=?, last_archived=?, revision=revision+1, preview=?, visible_updated_at=? WHERE key=?", (
                 session.updated_at.isoformat(), provider, session.last_archived,
@@ -500,22 +515,16 @@ class SqliteSessionStore:
 
     def save_runtime_checkpoint(self, session: Session) -> None:
         with self.transaction() as db:
-            row = db.execute("SELECT generation FROM sessions WHERE key=?", (session.key,)).fetchone()
-            if row is None or row[0] != session.generation:
+            # Only the recovery record and provider state belong to this step.
+            updated = db.execute(
+                "UPDATE sessions SET provider_state=?, revision=revision+1 WHERE key=? AND generation=?",
+                (_encode(session.provider_state.to_private_record()) if session.provider_state else None,
+                 session.key, session.generation),
+            )
+            if not updated.rowcount:
                 raise SessionConflictError("checkpoint belongs to a replaced session")
-            metadata = self.read_metadata(session.key)
-            assert metadata is not None
-            values = metadata["metadata"]
-            if _CHECKPOINT in session.metadata:
-                values[_CHECKPOINT] = session.metadata[_CHECKPOINT]
-            else:
-                values.pop(_CHECKPOINT, None)
-            self._write_metadata(db, session.key, values)
+            self._write_checkpoint(db, session.key, session.metadata.get(_CHECKPOINT))
             session.revision += 1
-            db.execute("UPDATE sessions SET provider_state=? WHERE key=?", (
-                _encode(session.provider_state.to_private_record()) if session.provider_state else None,
-                session.key,
-            ))
 
     def update_metadata(self, key: str, updates: dict[str, Any]) -> bool:
         with self.transaction() as db:
@@ -651,17 +660,10 @@ class SqliteSessionStore:
             header = self.read_history_header(key)
             if header is None:
                 return None
-            # Indices refer to the ordered message list, not SQLite positions.
-            # Count first so sparse positions retain the same observable indices.
-            count = db.execute(
-                "SELECT COUNT(*) FROM messages WHERE session_key=?", (key,),
-            ).fetchone()[0]
-            rows = db.execute(
-                "SELECT record FROM messages WHERE session_key=? ORDER BY position DESC", (key,),
-            )
-            messages = ((count - 1 - index, _object(row[0])) for index, row in enumerate(rows))
+            reader = HistoryReader(db, key, self.path)
+            rows = reader.canonical_messages()
             try:
-                return project(header, messages)
+                return project(header, ((index, message) for index, _, message in rows))
             finally:
                 rows.close()
 
@@ -707,12 +709,21 @@ class SqliteSessionStore:
         errors: list[str] = []
         for fact in facts:
             try:
-                record = fact.encode()
-                # Freeze all transaction inputs from the encoded snapshot; never
-                # revisit mutable content after serialization has completed.
-                preview = ""
+                # Freeze all transaction inputs from a single content snapshot; never
+                # revisit caller-owned mutable content after serialization has completed.
                 if fact.kind in {HistoryKind.INPUT, HistoryKind.ANSWER, HistoryKind.ANSWER_SEGMENT}:
-                    preview = message_preview_text({"content": json.loads(record)["content"].get("text", "")})
+                    frozen_content = dict(fact.content)
+                    record = replace(fact, content=frozen_content).encode()
+                    raw_text: object = frozen_content.get("text", "")
+                    text_content: object = (
+                        raw_text
+                        if type(raw_text) is str
+                        else cast(dict[str, Any], json.loads(record))["content"].get("text", "")
+                    )
+                    preview = message_preview_text({"content": text_content}) if text_content else ""
+                else:
+                    record = fact.encode()
+                    preview = ""
                 encoded.append((fact.kind, fact.created_at_ms, record, preview))
             except (ValueError, TypeError) as exc:
                 if not skip_invalid:

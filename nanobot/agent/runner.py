@@ -296,6 +296,7 @@ class AgentRunResult:
     provider_state: ProviderConversationState | None = field(default=None, repr=False)
     summary_checkpoint: SessionSummaryCheckpoint | None = field(default=None, repr=False)
     provider_compaction_applied: bool = field(default=False, repr=False)
+    archive_input_digest: str | None = field(default=None, repr=False)
 
 
 class AgentRunner:
@@ -635,9 +636,7 @@ class AgentRunner:
             )
             await hook.before_iteration(context)
             request_message_count = len(messages)
-            request_messages = await self.prepare_prompt(
-                request_state.compaction.request_messages, messages,
-            )
+            request_messages = compaction.request_messages(messages)
             request_state.recent_round_usages.append(None)
             iteration_effort_override = length_recovery.take_effort_override()
             response, raw_usage = await self._request_model(
@@ -652,10 +651,7 @@ class AgentRunner:
             assert request_state.messages is not None
             messages_for_model = request_state.messages
             conversation_state.observe_response(response, messages)
-            await self.context_governor.accept_request(
-                request_state, messages_for_model,
-                raw_boundary=request_message_count,
-            )
+            compaction.accept_request(messages_for_model, raw_boundary=request_message_count)
             context.response = response
             context.tool_calls = list(response.tool_calls)
 
@@ -1062,7 +1058,12 @@ class AgentRunner:
                 final_content = terminal_content
             self._append_final_message(messages, terminal_content, response_input_ids)
 
+        digest = None
+        if stop_reason == "completed" and spec.checkpoint_callback is not None:
+            if (prefix := request_state.measured_prefix()) is not None:
+                digest = await asyncio.to_thread(prefix.digest, spec.runtime)
         return AgentRunResult(
+            archive_input_digest=digest,
             final_content=final_content,
             messages=messages,
             tools_used=tools_used,
@@ -1501,7 +1502,7 @@ class AgentRunner:
         round_usages: list[LLMUsage],
     ) -> tuple[str | None, LLMUsage | None, str | None]:
         compaction = request_state.compaction
-        request_messages = await self.prepare_prompt(compaction.request_messages, messages)
+        request_messages = compaction.request_messages(messages)
         attempt_messages = (
             self._finalization_retry_messages(request_messages)
             if iteration > spec.max_iterations

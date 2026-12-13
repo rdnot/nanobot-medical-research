@@ -413,7 +413,6 @@
     "disconnectedPlaceholder": "Conexão interrompida. Copie o conteúdo necessário ou feche esta conversa temporária."
   },
   "sidebar": {
-    "resize": "Redimensionar a barra lateral",
     "newChat": "Novo tópico",
     "searchAria": "Buscar",
     "searchPlaceholder": "Buscar no conteúdo carregado",
@@ -1963,6 +1962,40 @@
         "removeContext": "Remova os anexos e o texto citado antes de executar um comando."
       },
       "modelOptions": {
+        "thinking": {
+          "title": "Modo de raciocínio",
+          "short": {
+            "none": "Não",
+            "minimal": "Mín",
+            "low": "Baixo",
+            "medium": "Médio",
+            "high": "Alto",
+            "xhigh": "Extra",
+            "max": "Máx"
+          },
+          "name": {
+            "none": "Desligado",
+            "minimal": "Mínimo",
+            "low": "Leve",
+            "medium": "Equilibrado",
+            "high": "Profundo",
+            "xhigh": "Intensivo",
+            "max": "Máximo",
+            "ultra": "Ultra",
+            "persistent": "Contínuo",
+            "auto": "Automático"
+          },
+          "help": {
+            "none": "Responde sem raciocínio adicional",
+            "minimal": "Raciocínio breve para instruções simples",
+            "low": "Geralmente mais rápido em perguntas simples",
+            "medium": "Equilibra rapidez e profundidade no dia a dia",
+            "high": "Análises complexas podem levar mais tempo",
+            "xhigh": "Mais tempo para raciocinar passo a passo",
+            "max": "Para desafios que podem exigir mais tempo",
+            "auto": "O modelo decide quando pensar mais"
+          }
+        },
         "codexFast": "Fast",
         "ultrafast": "Ultrarrápido"
       },
@@ -2332,6 +2365,9 @@
     "openLink": "Abrir link: {{label}}",
     "automationSourceFallback": "Automação",
     "automationTriggered": "Acionada automaticamente",
+    "addQuote": "Adicionar citação e continuar lendo",
+    "quoteCount": "Citações ({{count}})",
+    "quoteUnavailable": "Trecho original indisponível",
     "askAboutSelection": "Perguntar sobre seleção",
     "forkFromHere": "Nova conversa daqui",
     "fallbackResponse": "Esta resposta usa um modelo alternativo: {{preset}}.",

@@ -27,14 +27,12 @@ import { Input } from "@/components/ui/input";
 import { AnimatedPresencePanel, RollingNumber, SlideSwap } from "@/components/ui/motion-primitives";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { LocalToastViewport } from "@/components/ui/toast";
-import type { McpPresetInfo } from "@/lib/types";
+import type { McpPresetAction, McpPresetInfo } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export type McpManagementTab = "overview" | "tools" | "connection";
 
 const MCP_TAB_ORDER: McpManagementTab[] = ["overview", "tools", "connection"];
-
-type McpAction = "enable" | "disable" | "remove" | "test" | "reconnect" | "proxy";
 
 interface McpManagementDialogProps {
   preset: McpPresetInfo;
@@ -47,7 +45,7 @@ interface McpManagementDialogProps {
   onTabChange: (tab: McpManagementTab) => void;
   onOpenChange: (open: boolean) => void;
   onFieldChange: (presetName: string, fieldName: string, value: string) => void;
-  onAction: (action: McpAction, name: string, values?: Record<string, string>) => void;
+  onAction: (action: McpPresetAction, name: string, values?: Record<string, string>) => void;
   onOAuthConnect: (name: string, reset?: boolean, values?: Record<string, string>) => void;
   onToolsChange: (name: string, enabledTools: string[]) => void;
   onConfigureProxy?: () => void;
@@ -100,7 +98,8 @@ export function McpManagementDialog({
   const toolsBusy = actionKey === `tools:${preset.name}`;
   const oauthBusy = actionKey === `oauth:${preset.name}`;
   const proxyBusy = actionKey === `proxy:${preset.name}`;
-  const busy = testBusy || reconnectBusy || removeBusy || enableBusy || toolsBusy || oauthBusy || proxyBusy;
+  const busy = testBusy || reconnectBusy || removeBusy || enableBusy || toolsBusy || oauthBusy || proxyBusy
+    || actionKey === `sign_out:${preset.name}`;
   const configuredInstalled = preset.installed && preset.configured;
   const isOAuth = preset.auth === "oauth";
   const inspectionRequestedRef = useRef(false);
@@ -208,9 +207,8 @@ export function McpManagementDialog({
             onChange={onTabChange}
             mode="tabs"
             ariaLabel={tx("settings.mcp.manageTabs", "MCP management sections")}
-            className="w-full bg-foreground/[0.055] p-1 dark:bg-white/[0.06]"
+            className="w-full"
             itemClassName="flex-1 py-1.5 text-[13px] font-medium"
-            indicatorClassName="dark:bg-white/[0.14] dark:ring-white/[0.1] dark:shadow-[0_1px_2px_rgb(0_0_0/0.25)]"
           />
         </AppsDialogHeader>
 
@@ -268,6 +266,7 @@ export function McpManagementDialog({
                 missingFields={missingFields.map(field => field.label)}
                 onFieldChange={onFieldChange}
                 onConnect={connect}
+                onSignOut={() => onAction("sign_out", preset.name)}
                 onRemove={() => {
                   onOpenChange(false);
                   onAction("remove", preset.name);
@@ -529,7 +528,7 @@ function ToolsPanel({
           onClear={() => { onQueryChange(""); input.current?.focus(); }}
           aria-label={tx("settings.mcp.searchTools", "Search tools")}
           placeholder={tx("settings.mcp.searchToolsPlaceholder", "Search tools")}
-          className="h-9 rounded-control border-foreground/[0.09] bg-background/85 text-[13px] shadow-[0_1px_2px_hsl(var(--foreground)/0.03)] transition-colors hover:border-foreground/15 focus-visible:border-foreground/25 dark:border-white/[0.1] dark:bg-background/45 dark:hover:border-white/[0.18]"
+          className="h-9 rounded-control border-foreground/[0.09] bg-background/85 text-[13px] transition-colors hover:border-foreground/15 focus-visible:border-foreground/25 dark:border-white/[0.1] dark:bg-background/45 dark:hover:border-white/[0.18]"
         />
         {configuredInstalled ? (
           <HoverHint content={tx("settings.mcp.reloadTools", "Refresh tools")}>
@@ -540,7 +539,7 @@ function ToolsPanel({
               disabled={toolsBusy || testBusy}
               aria-label={tx("settings.mcp.reloadTools", "Refresh tools")}
               onClick={onTest}
-              className="h-9 w-9 shrink-0 rounded-control border-foreground/[0.09] bg-background/85 text-muted-foreground shadow-[0_1px_2px_hsl(var(--foreground)/0.03)] hover:bg-background hover:text-foreground dark:border-white/[0.1] dark:bg-background/45 dark:hover:bg-background/70"
+              className="h-9 w-9 shrink-0 rounded-control border-foreground/[0.09] bg-background/85 text-muted-foreground hover:bg-background hover:text-foreground dark:border-white/[0.1] dark:bg-background/45 dark:hover:bg-background/70"
             >
               {testBusy ? (
                 <LoadingRing className="h-3.5 w-3.5" />
@@ -665,7 +664,7 @@ function ToolsPanel({
                   <span
                     aria-hidden
                     className={cn(
-                      "pointer-events-none relative inline-flex h-[18px] w-8 items-center rounded-full p-0.5 transition-colors duration-200 ease-out motion-reduce:transition-none",
+                      "glass-tint pointer-events-none relative inline-flex h-[18px] w-8 items-center rounded-full p-0.5 peer-focus-visible:ring-2 peer-focus-visible:ring-ring transition-colors duration-200 ease-out motion-reduce:transition-none",
                       selected
                         ? "bg-foreground/85 dark:bg-foreground/90"
                         : "bg-foreground/15 group-hover:bg-foreground/25 dark:bg-white/15 dark:group-hover:bg-white/25",
@@ -673,7 +672,7 @@ function ToolsPanel({
                   >
                     <span
                       className={cn(
-                        "h-3.5 w-3.5 rounded-full bg-background shadow-sm transition-transform duration-200 [transition-timing-function:cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
+                        "glass-tint h-3.5 w-3.5 rounded-full bg-background transition-transform duration-200 [transition-timing-function:cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
                         selected ? "translate-x-3.5" : "translate-x-0",
                       )}
                     />
@@ -720,6 +719,7 @@ function ConnectionPanel({
   missingFields,
   onFieldChange,
   onConnect,
+  onSignOut,
   onRemove,
 }: {
   preset: McpPresetInfo;
@@ -733,6 +733,7 @@ function ConnectionPanel({
   onConfigureProxy?: () => void;
   onFieldChange: (presetName: string, fieldName: string, value: string) => void;
   onConnect: () => void;
+  onSignOut: () => void;
   onRemove: () => void;
 }) {
   const { t } = useTranslation();
@@ -778,7 +779,7 @@ function ConnectionPanel({
           )}>
             <span>{formatTransport(preset.transport)}</span>
             <span>{authentication}</span>
-            <div className="ml-auto flex items-center gap-1.5">
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
               {preset.docs_url ? (
                 <a
                   href={preset.docs_url}
@@ -789,6 +790,18 @@ function ConnectionPanel({
                   {tx("settings.mcp.openDocs", "Open docs")}
                   <ExternalLink className="h-3 w-3" aria-hidden />
                 </a>
+              ) : null}
+              {configuredInstalled && preset.auth === "oauth" ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={onSignOut}
+                  className="h-8 rounded-full px-3 text-[12.5px] font-semibold"
+                >
+                  {tx("settings.oauth.signOut", "Sign out")}
+                </Button>
               ) : null}
               {configuredInstalled && preset.install_supported ? (
                 <Button

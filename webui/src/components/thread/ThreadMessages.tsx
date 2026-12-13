@@ -6,7 +6,7 @@ import { FallbackResponseSources } from "@/components/ResponseSourceBadge";
 import { AgentActivityCluster } from "@/components/thread/AgentActivityCluster";
 import { sameHistoryRowIdentity, type HistoryRowIdentity, type HistoryRowSource } from "@/components/thread/history-row-identity";
 import { ThreadDivider } from "@/components/thread/ThreadDivider";
-import { AssistantSelectionAction } from "@/components/thread/AssistantSelectionAction";
+import { AssistantSelectionAction, type QuoteSelection } from "@/components/thread/AssistantSelectionAction";
 import { editSourceId, messageEditorSlots, useMessageEditing } from "@/components/thread/MessageEditing";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useFloatingPortal } from "@/components/ui/floating-portal";
@@ -40,7 +40,8 @@ interface ThreadMessagesProps {
   onLoadTraceDetails?: (refs: string[]) => void | Promise<void>;
   onOpenFilePreview?: (path: string) => void;
   onForkFromMessage?: (beforeUserIndex: number) => void;
-  onQuoteSelection?: (text: string) => void;
+  quotedUnits?: ReadonlySet<string>;
+  onQuoteSelection?: QuoteSelection;
 }
 
 export type DisplayUnit = TurnUnit;
@@ -138,6 +139,7 @@ export function ThreadMessages({
   onLoadTraceDetails,
   onOpenFilePreview,
   onForkFromMessage,
+  quotedUnits,
   onQuoteSelection,
 }: ThreadMessagesProps) {
   const { t } = useTranslation();
@@ -183,14 +185,8 @@ export function ThreadMessages({
   const unitKeys = useMemo(() => unitKeysForDisplay(units), [units]);
   const scrollAnchors = useMemo(() => scrollAnchorsForUnits(units), [units]);
   const messageBlocks = useMemo(
-    () => completedMessageBlocks(
-      units,
-      unitKeys,
-      isStreaming,
-      activeTurnId,
-      currentTurnStartIndex,
-    ),
-    [activeTurnId, currentTurnStartIndex, isStreaming, unitKeys, units],
+    () => classifyMessageBlocks(units, isStreaming, activeTurnId, currentTurnStartIndex),
+    [activeTurnId, currentTurnStartIndex, isStreaming, units],
   );
   const offscreenObserverRef = useRef<{
     observer: IntersectionObserver;
@@ -307,10 +303,12 @@ export function ThreadMessages({
           && next.message.kind === "turn_stopped"
             ? "stopped"
             : undefined;
-        const contextBlockKey = messageBlocks.blockKeys[index]
-          ?? (unit.type === "message" && unit.message.role === "user"
-            ? `message-block-${unitKeys[index]}`
-            : undefined);
+        // Track hover before the answer closes so a stationary pointer reveals Copy.
+        const contextBlockKey = unit.type === "message"
+          && unit.message.kind !== "compaction"
+          && unit.message.kind !== "tools_summary"
+          ? `message-block-${unitKeys[index]}`
+          : undefined;
         const suppressUnit = messageBlocks.suppressedUnitIndices.has(index);
         const previousVisibleIndex = previousVisibleUnitIndex(
           index,
@@ -320,7 +318,7 @@ export function ThreadMessages({
           ? ""
           : marginAfterPrevUnit(units[previousVisibleIndex], unit);
         const deferOffscreenRender =
-          index < units.length - 1
+          index < units.length - 1 && !quotedUnits?.has(unitKeys[index])
           && (
             unit.type === "activity"
               ? !liveActivityClusterIndices.has(index)
@@ -339,11 +337,7 @@ export function ThreadMessages({
             : undefined;
         const unitTurnStreaming = unit.type === "activity"
           ? liveActivityClusterIndices.has(index)
-          : isStreaming && (
-              unit.message.turnId && activeTurnId !== null
-                ? unit.message.turnId === activeTurnId
-                : index > currentTurnStartIndex
-            );
+          : messageBlocks.activeAnswers.has(index);
         if (
           unit.type === "message"
           && unit.message.role === "user"
@@ -544,6 +538,7 @@ function MessageBlockMenu({
   const portal = useFloatingPortal();
   const label = t("message.actions");
   const editingRef = useRef(false);
+  if (isTurnStreaming && (!message.content.trim() || (message.isStreaming && !message.answerClosed))) return null;
   const actions = <MessageBlockMenuActions
     message={message}
     isTurnStreaming={isTurnStreaming}
@@ -558,7 +553,7 @@ function MessageBlockMenu({
   if (mobileActions) {
     return <div data-message-mobile-actions className={cn("mt-1 flex items-center", message.role === "user" ? "me-2 justify-end" : "-ms-2")}>
       <MessageCopyButton message={message} className="h-11 w-8 [&_svg]:h-4 [&_svg]:w-4" />
-      <Dialog open={open} onOpenChange={onOpenChange}>
+      {!isTurnStreaming && <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogTrigger asChild>
           <button type="button" data-message-block-menu-trigger aria-label={label}
             className="inline-flex h-11 w-8 items-center justify-center rounded-control text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -577,7 +572,7 @@ function MessageBlockMenu({
           <DialogTitle className="px-2 pb-2 text-sm font-medium text-muted-foreground">{label}</DialogTitle>
           {actions}
         </DialogContent>
-      </Dialog>
+      </Dialog>}
     </div>;
   }
   return <div data-message-side-actions className="message-side-actions" data-side={message.role === "user" && !message.sessionMessage ? "right" : "left"}>
@@ -729,7 +724,7 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
             {unit.message.role === "assistant"
             && unit.message.kind !== "compaction"
             && unit.message.kind !== "tools_summary"
-            && contextBlockKey === undefined ? (
+            && isTurnStreaming ? (
               <FallbackResponseSources
                 sources={unit.message.responseSources}
                 className="relative mt-0.5 text-muted-foreground"
@@ -1002,20 +997,14 @@ function marginAfterPrevUnit(
   return "mt-5";
 }
 
-interface CompletedMessageBlocks {
-  blockKeys: Array<string | undefined>;
-  suppressedUnitIndices: Set<number>;
-}
-
-function completedMessageBlocks(
+function classifyMessageBlocks(
   units: DisplayUnit[],
-  unitKeys: string[],
   isStreaming: boolean,
   activeTurnId: string | null,
   currentTurnStartIndex: number,
-): CompletedMessageBlocks {
-  const result: CompletedMessageBlocks = {
-    blockKeys: new Array<string | undefined>(units.length),
+) {
+  const result = {
+    activeAnswers: new Set<number>(),
     suppressedUnitIndices: new Set(units.flatMap((unit, index) =>
       unit.type === "activity" && !unit.messages.length ? [index] : [])),
   };
@@ -1032,17 +1021,14 @@ function completedMessageBlocks(
       if (activeTurnId && turnId) return turnId === activeTurnId;
       return index > currentTurnStartIndex;
     });
-    if (groupIsStreaming) return;
-
-    const blockIndices = indices.filter((index) => {
+    if (!groupIsStreaming) return;
+    for (const index of indices) {
       const unit = units[index];
-      return unit.type === "message"
+      if (
+        unit.type === "message"
         && unit.message.role === "assistant"
-        && unit.message.kind !== "compaction"
-        && unit.message.kind !== "tools_summary";
-    });
-    for (const index of blockIndices) {
-      result.blockKeys[index] = `message-block-${unitKeys[index]}`;
+        && unit.message.kind !== "tools_summary"
+      ) result.activeAnswers.add(index);
     }
   };
 
