@@ -303,7 +303,8 @@ async def test_stored_and_live_tool_history_use_the_same_projection(tmp_path, co
     async with _make_loop(tmp_path) as loop:
         session = loop.sessions.get_or_create("cli:import")
         calls = [ToolCallRequest(i, "list_dir", {}).to_openai_tool_call() for i in ("long", "missing")]
-        body = "entry\n" * 8_000
+        # FORK: size from the live cap (3x, as upstream's 8_000 lines vs its 16K default) — the fork's 400K cap.
+        body = "entry\n" * (loop.settings_store.current.max_tool_result_chars // 2)
         session.add_message("user", "inspect files")
         session.add_message("assistant", "", tool_calls=calls)
         session.add_message("tool", body, name="list_dir", tool_call_id="long")
