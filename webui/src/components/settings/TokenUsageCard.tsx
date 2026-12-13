@@ -12,7 +12,7 @@ import { usageFormats } from "@/lib/usage-number";
 import { cn } from "@/lib/utils";
 import { TokenUsageDetails } from "@/components/settings/TokenUsageDetails";
 import { TokenUsageCardSkeleton } from "@/components/settings/TokenUsageSkeleton";
-import { UsageGlassTabs, UsageSourceLabel } from "@/components/settings/usage-chart";
+import { UsageSourceLabel, UsageTabs } from "@/components/settings/usage-chart";
 import {
   USAGE_SOURCE_COLORS,
   buildDailyWindow,
@@ -32,7 +32,9 @@ type Usage = NonNullable<SettingsPayload["usage"]>;
 export type UsageActivityMode = "daily" | "weekly";
 
 function showLatestWeek(viewport: HTMLDivElement | null) {
-  if (viewport) viewport.scrollLeft = viewport.scrollWidth;
+  if (!viewport) return;
+  const isRtl = getComputedStyle(viewport).direction === "rtl";
+  viewport.scrollLeft = isRtl ? -viewport.scrollWidth : viewport.scrollWidth;
 }
 
 function DailyHeatmapStage({
@@ -455,7 +457,7 @@ export function TokenUsageCard({
 
           <div className="flex flex-wrap items-center gap-2">
             {usage && hasAnyActivity && (
-              <UsageGlassTabs
+              <UsageTabs
                 value={mode}
                 ariaLabel={t("settings.usage.modeSwitcher", { defaultValue: "Token activity view" })}
                 options={[

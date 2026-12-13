@@ -413,7 +413,6 @@
     "disconnectedPlaceholder": "Connexion interrompue. Copiez le contenu souhaité ou fermez cette discussion temporaire."
   },
   "sidebar": {
-    "resize": "Redimensionner la barre latérale",
     "newChat": "Nouveau sujet",
     "searchAria": "Rechercher",
     "searchPlaceholder": "Rechercher dans le contenu chargé",
@@ -1963,6 +1962,40 @@
         "removeContext": "Retirez les pièces jointes et le texte cité avant d’exécuter une commande."
       },
       "modelOptions": {
+        "thinking": {
+          "title": "Mode de réflexion",
+          "short": {
+            "none": "Sans",
+            "minimal": "Min",
+            "low": "Faible",
+            "medium": "Moy",
+            "high": "Forte",
+            "xhigh": "Extra",
+            "max": "Max"
+          },
+          "name": {
+            "none": "Désactivée",
+            "minimal": "Minimale",
+            "low": "Légère",
+            "medium": "Équilibrée",
+            "high": "Poussée",
+            "xhigh": "Intensive",
+            "max": "Maximale",
+            "ultra": "Ultra",
+            "persistent": "Continue",
+            "auto": "Auto"
+          },
+          "help": {
+            "none": "Répond sans réflexion supplémentaire",
+            "minimal": "Brève réflexion pour les consignes simples",
+            "low": "Souvent plus rapide pour les questions faciles",
+            "medium": "Allie rapidité et profondeur au quotidien",
+            "high": "Une analyse complexe peut prendre du temps",
+            "xhigh": "Plus de réflexion pour raisonner par étapes",
+            "max": "Pour les cas difficiles qui demandent du temps",
+            "auto": "Le modèle décide quand réfléchir davantage"
+          }
+        },
         "codexFast": "Fast",
         "ultrafast": "Ultrarapide"
       },
@@ -2109,6 +2142,9 @@
     "dataTable": "Tableau de données",
     "fileEditPreparing": "Préparation de la modification du fichier",
     "openLink": "Ouvrir le lien : {{label}}",
+    "addQuote": "Ajouter la citation et poursuivre la lecture",
+    "quoteCount": "Citations ({{count}})",
+    "quoteUnavailable": "Passage d’origine indisponible",
     "askAboutSelection": "Questionner la sélection",
     "forkFromHere": "Nouvelle discussion ici",
     "fallbackResponse": "Cette réponse utilise un modèle de secours : {{preset}}.",

@@ -21,10 +21,13 @@ from nanobot.utils.token_encoding import get_token_encoding as _get_token_encodi
 if TYPE_CHECKING:
     from tiktoken import Encoding
 
+    from nanobot.utils.token_encoding import PromptPrefix
+
 
 _TOOLS_TOKEN_CACHE_MAX_ENTRIES = 64
 _TOOLS_TOKEN_CACHE: dict[int, tuple[tuple[int, ...], dict[bool, int]]] = {}
 _TOOLS_TOKEN_CACHE_LOCK = Lock()
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
 _T = TypeVar("_T")
 
 
@@ -49,15 +52,8 @@ def sanitize_surrogates(text: Any) -> Any:
     Non-string inputs are returned unchanged so this helper is safe to call
     on arbitrary message payload leaves.
     """
-    if not isinstance(text, str):
-        return text
-    # Fast path: no surrogate code points → return the original object so
-    # callers can rely on identity to detect an actual mutation.
-    for ch in text:
-        cp = ord(ch)
-        if 0xD800 <= cp <= 0xDFFF:
-            break
-    else:
+    # Preserve clean strings by identity. ASCII needs no scan at all.
+    if not isinstance(text, str) or text.isascii() or not _SURROGATE.search(text):
         return text
     return text.encode("utf-16-le", errors="surrogatepass").decode(
         "utf-16-le", errors="replace"
@@ -72,8 +68,7 @@ def sanitize_surrogates_deep(value: Any) -> Any:
     without allocations.
     """
     if isinstance(value, str):
-        cleaned = sanitize_surrogates(value)
-        return cleaned
+        return sanitize_surrogates(value)
     if isinstance(value, list):
         result_list: list[Any] = []
         mutated = False
@@ -420,6 +415,15 @@ def recent_message_start_index(
     return recovered_user
 
 
+def message_content_blocks(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return [] if value is None else [{"type": "text", "text": str(value)}]
+    return [
+        cast(dict[str, Any], item) if isinstance(item, dict) else {"type": "text", "text": str(item)}
+        for item in cast(list[Any], value)
+    ]
+
+
 def find_legal_message_start(messages: list[dict[str, Any]]) -> int:
     """Find the first index whose tool results have matching assistant calls."""
     declared: set[str] = set()
@@ -602,6 +606,8 @@ def build_assistant_message(
 def estimate_prompt_tokens(
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None = None,
+    *,
+    prefix: PromptPrefix | None = None,
 ) -> int:
     parts: list[str] = []
     for msg in messages:
@@ -633,7 +639,9 @@ def estimate_prompt_tokens(
     per_message_overhead = len(messages) * 4
     enc = _get_token_encoding()
     tool_tokens = _estimate_tools_tokens(enc, tools, leading_separator=bool(parts)) if tools else 0
-    message_tokens = len(enc.encode_ordinary(message_payload)) if message_payload else 0
+    message_tokens = 0
+    if message_payload:
+        message_tokens = prefix.count(enc, message_payload) if prefix else len(enc.encode_ordinary(message_payload))
     return message_tokens + tool_tokens + per_message_overhead
 
 
@@ -677,6 +685,8 @@ def estimate_prompt_tokens_chain(
     model: str | None,
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None = None,
+    *,
+    prefix: PromptPrefix | None = None,
 ) -> tuple[int, str]:
     """Prefer the provider's counter; otherwise count locally with tiktoken."""
     provider_counter = getattr(provider, "estimate_prompt_tokens", None)
@@ -685,7 +695,7 @@ def estimate_prompt_tokens_chain(
             tokens, source = cast(tuple[object, object], provider_counter(messages, tools, model))
             if isinstance(tokens, (int, float)) and tokens > 0:
                 return int(tokens), str(source or "provider_counter")
-    return estimate_prompt_tokens(messages, tools), "tiktoken"
+    return estimate_prompt_tokens(messages, tools, prefix=prefix), "tiktoken"
 
 
 def sync_workspace_templates(workspace: Path, silent: bool = False) -> list[str]:

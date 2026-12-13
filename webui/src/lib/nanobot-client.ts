@@ -191,13 +191,6 @@ interface PendingChatRequest extends PendingRequest<string> {
 }
 
 const SYSTEM_COMMAND_TURN_PREFIX = "webui-system:";
-const TURN_REJECTION_DETAILS = new Set([
-  "access_denied",
-  "attachment_rejected",
-  "message_rejected",
-  "missing content",
-  "workspace_scope_rejected",
-]);
 
 export function isSystemCommandTurnId(value: string | null | undefined): value is string {
   return typeof value === "string" && value.startsWith(SYSTEM_COMMAND_TURN_PREFIX);
@@ -545,19 +538,6 @@ export class NanobotClient {
     return this.goalStateByChatId.get(chatId);
   }
 
-  private legacyRejectionTarget(ev: Extract<InboundEvent, { event: "error" }>): {
-    chatId: string;
-    turnId: string;
-  } | null {
-    if (!ev.detail || !TURN_REJECTION_DETAILS.has(ev.detail)) return null;
-    if (
-      ev.detail === "workspace_scope_rejected"
-      && ev.chat_id === undefined
-      && this.pendingChatRequest
-    ) return null;
-    return this.runs.soleSentTurn(this.lastSocketMessageSend, ev.chat_id);
-  }
-
   private applyRunEffects(effects: readonly RunEffect[]): void {
     for (const effect of effects) {
       switch (effect.kind) {
@@ -659,7 +639,7 @@ export class NanobotClient {
     const pending = this.pendingInboundByChat.get(chatId);
     this.pendingInboundByChat.delete(chatId);
     for (const event of pending ?? []) handler(event);
-    this.attach(chatId);
+    this.attach(chatId, { includeStreams: true });
     return () => {
       if (this.transcriptHandlers.get(chatId) === subscription) {
         this.transcriptHandlers.delete(chatId);
@@ -895,11 +875,11 @@ export class NanobotClient {
     }, timeoutMs, "forkChat");
   }
 
-  attach(chatId: string): void {
+  attach(chatId: string, { includeStreams = false } = {}): void {
     if (this.temporaryChatIds.has(chatId)) return;
     this.knownChats.add(chatId);
     if (this.socket?.readyState === WS_OPEN) {
-      this.queueSend({ type: "attach", chat_id: chatId });
+      this.rawSend({ type: "attach", chat_id: chatId, ...(includeStreams ? { include_streams: true } : {}) });
     }
   }
 
@@ -1081,7 +1061,7 @@ export class NanobotClient {
     this.setStatus("open");
     this.reconnectAttempts = 0;
     for (const chatId of this.knownChats) {
-      this.rawSend({ type: "attach", chat_id: chatId });
+      this.attach(chatId, { includeStreams: this.transcriptHandlers.has(chatId) });
     }
     for (const pending of this.pendingWebUIRequests.values()) {
       if (pending.replayFrame) this.rawSendSerialized(pending.replayFrame);
@@ -1157,26 +1137,6 @@ export class NanobotClient {
         }
       }
       return;
-    }
-
-    if (parsed.event === "error" && !parsed.turn_id) {
-      const fallback = this.legacyRejectionTarget(parsed);
-      if (fallback) {
-        parsed = {
-          ...parsed,
-          chat_id: parsed.chat_id ?? fallback.chatId,
-          turn_id: fallback.turnId,
-        };
-      }
-    }
-    if (
-      (parsed.event === "goal_status" || parsed.event === "turn_end")
-      && !parsed.turn_id
-      // An external turn is anonymous, not a legacy report about a WebUI send.
-      && !isChannelChatAlias(parsed.chat_id)
-    ) {
-      const fallbackTurnId = this.runs.soleUnsettledTurn(parsed.chat_id);
-      if (fallbackTurnId) parsed = { ...parsed, turn_id: fallbackTurnId };
     }
 
     this.receipts.event(parsed);

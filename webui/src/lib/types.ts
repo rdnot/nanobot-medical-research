@@ -138,6 +138,8 @@ export interface UIMessage {
   responseInputIds?: string[];
   kind?: MessageKind;
   isStreaming?: boolean;
+  /** The answer no longer accepts deltas, but keeps streaming presentation until turn end. */
+  answerClosed?: boolean;
   createdAt: number;
   /** For trace rows: each individual hint line, so consecutive hints can
    * render as a single collapsible group. */
@@ -320,7 +322,7 @@ export interface SessionAutomationJob {
       status: "ok" | "error" | "skipped" | string;
       duration_ms?: number;
       error?: string | null;
-      webui_session_key?: string | null; // null: external chat; absent: older host.
+      webui_session_key?: string | null; // null: external chat; absent: local_trigger or summary-only record.
     }>;
   };
   origin?: {
@@ -909,10 +911,6 @@ export interface SettingsPayload extends RestartState {
   image_fallback_configured?: boolean;
   /** Whether an actual legacy model configuration is available to convert. */
   model_configuration_migratable?: boolean;
-  /** Host can resolve the default request API for an unsaved model configuration. */
-  model_api_resolution_supported?: boolean;
-  provider_api_configuration_supported?: boolean;
-  model_request_overrides_supported?: boolean;
   created_model_preset?: string;
   created_provider?: string;
   providers: Array<{
@@ -941,7 +939,6 @@ export interface SettingsPayload extends RestartState {
     default_api_base?: string | null;
     model_selectable?: boolean;
     model_catalog?: ProviderModelsPayload["catalog_kind"];
-    model_api_configurable?: boolean;
     /** Request formats allowed by this connection, or adapter formats when undeclared. */
     request_apis?: ProviderRequestAPI[];
     adapter_request_apis?: ProviderRequestAPI[];
@@ -1375,6 +1372,8 @@ export interface AgentPluginSkillInfo {
   description: string;
 }
 
+export type McpPresetAction = "enable" | "disable" | "remove" | "test" | "reconnect" | "sign_out" | "proxy";
+
 export interface McpPresetInfo {
   icons?: McpServerIcon[];
   name: string;
@@ -1698,6 +1697,8 @@ export type InboundEvent =
       event: "delta";
       chat_id: string;
       text: string;
+      /** On attach, cumulative text from this sequence through turn_seq. */
+      text_from_seq?: number;
       stream_id?: string;
       /** Lightweight provenance for proactive streamed assistant messages. */
       source?: UIMessageSource;
@@ -1724,6 +1725,7 @@ export type InboundEvent =
       event: "reasoning_delta";
       chat_id: string;
       text: string;
+      text_from_seq?: number;
       stream_id?: string;
     } & InboundTurnMetadata)
   | ({
@@ -1951,7 +1953,7 @@ export type Outbound =
       payload: Record<string, unknown>;
     }
   | { type: "fork_chat"; source_chat_id: string; before_user_index: number; title?: string; request_id?: string }
-  | { type: "attach"; chat_id: string }
+  | { type: "attach"; chat_id: string; include_streams?: true }
   | { type: "set_sidebar_state"; state: SidebarStatePayload }
   | { type: "get_active_dialogues" }
   | ({ type: "update_active_dialogue"; key: string } & ActiveDialogueIntent)

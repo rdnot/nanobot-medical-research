@@ -11,13 +11,14 @@ import { useTranslation } from "react-i18next";
 
 import { SessionHandleLabel } from "@/components/SessionHandleLabel";
 import {
+  fadingPanelListClassName,
   floatingPanelClassName,
   floatingPanelEmptyClassName,
   floatingPanelFooterClassName,
   floatingPanelHeaderClassName,
-  floatingPanelListClassName,
   floatingPanelRowClassName,
   floatingPanelTitleClassName,
+  useFloatingListEnd,
 } from "@/components/ui/floating-surface";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { DisclosureContent } from "@/components/ui/disclosure";
@@ -190,12 +191,12 @@ function FilterSection({ title, options }: {
       {options.map((opt) => (
         <button key={opt.id} type="button" role="checkbox" aria-checked={opt.checked} onClick={opt.onToggle}
           className={cn(
-            "host-no-drag flex min-h-7 [@media(pointer:coarse)]:min-h-10 w-full items-center gap-2 rounded-control px-2 py-1 text-start text-[12.5px] transition-colors hover:bg-foreground/[0.055] focus-visible:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "glass-item host-no-drag flex min-h-7 [@media(pointer:coarse)]:min-h-10 w-full items-center gap-2 rounded-control px-2 py-1 text-start text-[12.5px] transition-colors hover:bg-foreground/[0.055] focus-visible:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             opt.checked ? "bg-foreground/[0.05] font-medium text-foreground" : "text-foreground/80 hover:text-foreground",
           )}>
           <span aria-hidden className={cn(
             "inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-[background-color,border-color,color,transform] duration-150 motion-reduce:transition-none",
-            opt.checked ? "border-foreground/70 bg-foreground text-background" : "border-foreground/25 bg-transparent",
+            opt.checked ? "glass-tint border-transparent bg-foreground text-background" : "glass-control",
           )}>
             {opt.checked && <Check className="h-2.5 w-2.5 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-50 motion-safe:duration-150" aria-hidden />}
           </span>
@@ -899,19 +900,9 @@ function PanelList({ controls, mobileGroupId, onSelectMobileGroup, alignedToGrip
 }) {
   const { t } = useTranslation();
   const { activeKey, visibleKeys, tabIndex, onOpenOverview, mobile = false } = props;
-  const listEnd = useRef<HTMLLIElement>(null);
+  const listEnd = useFloatingListEnd();
   const menu = useDimensionSubmenu(controls);
   const toolbarMenuOpen = controls.activeToolbarMenu !== null;
-
-  useEffect(() => {
-    const end = listEnd.current, list = end?.parentElement;
-    if (!end || !list) return;
-    const observer = new IntersectionObserver((entries) => {
-      list.toggleAttribute("data-more-below", !entries[entries.length - 1].isIntersecting);
-    }, { root: list, rootMargin: "0px 0px 1px" });
-    observer.observe(end);
-    return () => observer.disconnect();
-  }, []);
 
   const activeMobileGroup = mobile && controls.groupBy !== "none" && mobileGroupId
     ? controls.groups.find((g) => g.id === mobileGroupId) ?? null : null;
@@ -925,9 +916,7 @@ function PanelList({ controls, mobileGroupId, onSelectMobileGroup, alignedToGrip
 
   return <>
     <ul aria-label={activeMobileGroup?.label} className={cn(
-      floatingPanelListClassName, "max-h-[min(23rem,55dvh)]",
-      "data-[more-below]:[mask-image:linear-gradient(to_bottom,black_calc(100%-16px),transparent)]",
-      "forced-colors:![mask-image:none] forced-colors:[scrollbar-width:auto] forced-colors:[&::-webkit-scrollbar]:block",
+      fadingPanelListClassName, "max-h-[min(23rem,55dvh)]",
       toolbarMenuOpen && "pointer-events-none",
     )}>
       {controls.groupBy === "none" ? (
