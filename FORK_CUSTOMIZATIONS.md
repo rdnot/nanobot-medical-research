@@ -13,7 +13,7 @@ is marked `# UPSTREAM` where that helps during merges.
 - `scrapling` – `main` plus a stealth-browser fetch tier. Differs in `web.py`,
   `tests/tools/test_web_fetch_scrapling.py`, `pyproject.toml` (`scrapling[fetchers]`), and `Dockerfile`.
 
-## Customizations (verified December 12, 2026 — upstream `ac045958b`, merge main `e1a39c4cf`)
+## Customizations (verified December 13, 2026 — upstream `b8988354b`, merge main `a3f82bd55`)
 
 ### `nanobot/agent/tools/web.py`
 - `WebFetchConfig.use_jina_reader` defaults to `False` — upstream moved the class to
@@ -83,8 +83,9 @@ is marked `# UPSTREAM` where that helps during merges.
 - WebUI: `types.ts` (kind unions), `thread-event-projection.ts` (own assistant bubble, does not
   close the active answer), `activity-timeline.ts` (hard boundary like `compaction`, so the
   summary is never merged into the answer) and `components/thread/ThreadMessages.tsx`
-  (excluded from `completedMessageBlocks` next to `compaction`, so the folded activity trace
-  stays on the real answer; no fork action or source badges on the summary).
+  (no `contextBlockKey` — so no Copy/actions menu — and kept out of `classifyMessageBlocks`'
+  `activeAnswers`, next to `compaction`, so the folded activity trace stays on the real answer;
+  no fork action or source badges on the summary).
 - TUI: `client/types.ts`, `client/api.ts` (history: own row, never overwrites the answer) and
   `app/app.ts` (live: own row, never `finalMessage`).
 - `nanobot/webui/transcript.py`: the thread history endpoint replays the summary with its kind
