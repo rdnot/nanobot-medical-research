@@ -288,6 +288,9 @@ async def test_runner_persists_large_results_skips_read_file_and_handles_failure
     assert rf_replay_tool["content"] == raw_result
 
     # 3. Runner keeps going when tool result persistence raises an error
+    # FORK: pin upstream's 16K default cap for this case. The fork's 400K max_tool_result_chars never
+    # truncates the 20K payload, and a payload grown past 400K overflows the test model's context window.
+    fail_cap = 16_000
     fail_provider = MagicMock()
     captured_fail_call: list[dict] = []
     fail_count = {"n": 0}
@@ -316,13 +319,13 @@ async def test_runner_persists_large_results_skips_read_file_and_handles_failure
             model="test-model",
             max_iterations=2,
             workspace=tmp_path,
-            max_tool_result_chars=_MAX_TOOL_RESULT_CHARS,
+            max_tool_result_chars=fail_cap,
         ))
     assert fail_result.final_content == "done"
     preview = next(msg["content"] for msg in captured_fail_call if msg.get("role") == "tool")
     assert preview.startswith("start-") and preview.endswith("-end-marker")
     assert "truncated; save failed" in preview and "disk full" not in preview
-    assert len(preview) <= _MAX_TOOL_RESULT_CHARS
+    assert len(preview) <= fail_cap
     write.assert_called_once()
 
 
