@@ -13,7 +13,7 @@ is marked `# UPSTREAM` where that helps during merges.
 - `scrapling` – `main` plus a stealth-browser fetch tier. Differs in `web.py`,
   `tests/tools/test_web_fetch_scrapling.py`, `pyproject.toml` (`scrapling[fetchers]`), and `Dockerfile`.
 
-## Customizations (verified December 13, 2026 — upstream `b8988354b`, merge main `a3f82bd55`)
+## Customizations (verified December 14, 2026 — upstream `6d08da4bc`, merge main `8a65205c9`)
 
 ### `nanobot/agent/tools/web.py`
 - `WebFetchConfig.use_jina_reader` defaults to `False` — upstream moved the class to
@@ -195,6 +195,9 @@ is marked `# UPSTREAM` where that helps during merges.
 - Read-cap adaptation: `tests/agent/test_dream_run.py::test_one_dream_reads_full_pages_and_defers_new_history`
   pins `ReadFileTool._MAX_CHARS` to upstream's 128K (its page split assumes it; fork reads 768K).
   (`tests/test_openai_api_sessions.py` left with upstream's removal of the standalone API server.)
+- Result-cap adaptation: `tests/agent/test_runner_persistence.py::test_runner_persists_large_results_skips_read_file_and_handles_failure`
+  pins upstream's 16K `max_tool_result_chars` in its save-failed case (its 20K payload never truncates
+  under the fork's 400K cap, and a payload grown past 400K overflows the test model's context window).
 - `tests/test_update_jobs.py::test_worker_survives_coordinator_loss_without_unlocking_live_pip`
   waits for the held pip on a 60 s wall-clock deadline instead of 200 × 25 ms (~5 s): the
   worker needs ~3 s to spawn the venv interpreter + pip, which exceeded 5 s on loaded Windows
