@@ -13,26 +13,27 @@ is marked `# UPSTREAM` where that helps during merges.
 - `scrapling` – `main` plus a stealth-browser fetch tier. Differs in `web.py`,
   `tests/tools/test_web_fetch_scrapling.py`, `pyproject.toml` (`scrapling[fetchers]`), and `Dockerfile`.
 
-## Customizations (verified December 15, 2026 — upstream `36f181bdb`, merge main `c7cfddf55`)
+## Customizations (verified December 16, 2026 — upstream `f1b84f9d6`, merge main `608d4f3d7`)
 
 ### `nanobot/agent/tools/web.py`
 - `WebFetchConfig.use_jina_reader` defaults to `False` — upstream moved the class to
   `nanobot/agent/tools/web_config.py`, so the fork default lives there now; `DEFAULT_SEARXNG_URL` constant forces
   the SearXNG provider when set.
 - `_fetch_raw` → `_fetch_curl_cffi` (Chrome impersonation, manual redirect loop with per-hop
-  SSRF validation) → `_fetch_httpx` (upstream `PinnedDNSAsyncTransport` + env proxy mounts +
+  SSRF validation) → `_fetch_httpx` (upstream `PinnedDNSAsyncTransport` + `ProxyRoutes` routing +
   `nanobot.execution.http.open_redirected_get`, every hop checked by `_validate_url_safe`, redirect
   bodies closed unread).
-- Proxy routing follows upstream (Dec 15 2026): a configured shared proxy replaces env proxies but
-  honors `NO_PROXY`. `_fetch_httpx` mirrors upstream's `_open_page` (`transport=PinnedDNSAsyncTransport()`,
-  `mounts=httpx_env_proxy_mounts(shared_proxy=proxy)`, no blanket `proxy=`), so `NO_PROXY` hosts go
-  direct and resolve locally; curl_cffi/libcurl reads `NO_PROXY` itself. On the `scrapling` branch,
-  `_browser_proxy(url, proxy)` applies the same host/subdomain rule to the browser tier (Chromium
-  ignores `NO_PROXY`).
-- DNS trust follows upstream's `proxy_allows_remote_dns`: `_proxy_owns_dns(url, proxy)` (the shared
-  proxy, else an env proxy that applies to the URL) feeds `trust_remote_dns` for `_check_target` and
-  every curl_cffi/httpx redirect-hop check, so env-proxy-only setups can fetch hosts that only the
-  proxy can resolve; private/localhost targets stay blocked.
+- Proxy routing follows upstream's `ProxyRoutes` (Dec 16 2026; replaced `httpx_env_proxy_mounts` /
+  `proxy_allows_remote_dns`): one snapshot per fetch — the shared proxy, else an env proxy, minus
+  `NO_PROXY` exclusions (host, subdomains, `*.domain`, scheme and port rules, `*` = all direct).
+  `_fetch_httpx` mirrors upstream's `_open_page` (`transport=routes.transport(PinnedDNSAsyncTransport())`,
+  no blanket `proxy=`); `_fetch_curl_cffi` passes `proxy=routes.proxy_for(hop)` per redirect hop. On
+  the `scrapling` branch `_browser_proxy(url, proxy)` returns `ProxyRoutes(proxy).proxy_for(url)` for
+  the browser tier (Chromium ignores the proxy environment).
+- DNS trust = the hop's route: `routes.proxy_for(url) is not None` feeds `trust_remote_dns` for
+  `_check_target(url, routes)` and every curl_cffi/httpx redirect-hop check, so the proxy that
+  resolves DNS is always the one the request uses; direct (incl. `NO_PROXY`) hops resolve locally;
+  private/localhost targets stay blocked.
   `RedirectBlockedError` is final and never retried by another tier. The configured
   `web.user_agent` is passed through both tiers.
 - `execute()`: HTTP status ≥ 400 → `ToolResult.error`; images detected via `_image_mime_for`
