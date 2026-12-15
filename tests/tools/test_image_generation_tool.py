@@ -178,6 +178,7 @@ async def test_generation_leaves_delivery_to_the_reply_or_explicit_send(tmp_path
     msg = InboundMessage("telegram", "user", "123", "Draw a cat", metadata={"_wants_stream": streaming})
     await loop._dispatch_one(msg, asyncio.Queue())
     out = [bus.outbound.get_nowait() for _ in range(bus.outbound_size)]
+    out = [m for m in out if not m.metadata.get("_tools_summary")]  # FORK: skip the tools-summary message
     assert len(paths) == 2
     assert [(m.chat_id, m.media) for m in out if m.media] == ([(target, paths[1:])] if target else [])
     answer = "Cat" if target else f"Cat\n![second]({paths[1]})"

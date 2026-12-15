@@ -105,6 +105,7 @@ class TestMessageToolSuppressLogic:
         msg = InboundMessage("telegram", "user", "123", "Analyze", metadata={"_wants_stream": streaming})
         await loop._dispatch_one(msg, asyncio.Queue())
         out = [loop.bus.outbound.get_nowait() for _ in range(loop.bus.outbound_size)]
+        out = [m for m in out if not m.metadata.get("_tools_summary")]  # FORK: skip the tools-summary message
         texts = [m.content for m in out if m.event is None]
         streamed = "".join(m.content for m in out if isinstance(m.event, StreamDeltaEvent))
         if streamed:
