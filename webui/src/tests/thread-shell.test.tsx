@@ -19,6 +19,7 @@ import { webuiThreadCache } from "@/lib/webui-thread-cache";
 import { ThreadMessageCache } from "@/lib/thread-message-cache";
 import { ThreadTranscript } from "@/lib/thread-transcript";
 import { persistedCanonicalRunState } from "@/lib/canonical-run-snapshot";
+import { createSessionCatalog } from "@/lib/session-catalog";
 import { ClientProvider } from "@/providers/ClientProvider";
 import type {
   CliAppsPayload,
@@ -64,7 +65,7 @@ function makeClient() {
     }
     return lifecycle.reconcileCanonicalCompletion(chatId, expectedRunGeneration, completedTurnIds, snapshot);
   });
-  return {
+  const client = {
     get status() {
       return status;
     },
@@ -77,6 +78,9 @@ function makeClient() {
         statusHandlers.delete(handler);
       };
     },
+    subagentTasks: lifecycle.subagentTasks,
+    runStore: lifecycle.runStore,
+    clearGoalState: lifecycle.clearGoalState.bind(lifecycle),
     onRunStatus: lifecycle.onRunStatus.bind(lifecycle),
     onRunCompletion: lifecycle.onRunCompletion.bind(lifecycle),
     onRuntimeModelUpdate: () => () => {},
@@ -100,7 +104,7 @@ function makeClient() {
         errorHandlers.delete(handler);
       };
     },
-    setChannelSessions: vi.fn(),
+    requestMutation: vi.fn(),
     onSessionsChanged: () => () => {},
     onSessionUpdate: (handler: (chatId: string, scope?: string) => void) => {
       sessionUpdateHandlers.add(handler);
@@ -133,6 +137,7 @@ function makeClient() {
     close: vi.fn(),
     updateUrl: vi.fn(),
   };
+  return Object.assign(client, { sessionCatalog: createSessionCatalog(client, lifecycle.preferenceScope) });
 }
 
 function wrap(
@@ -4466,8 +4471,9 @@ describe("ThreadShell", () => {
     expect(onTurnEnd).toHaveBeenCalledOnce();
   });
 
-  it("shows one scoped empty-final-response toast for live failure and attached recovery", async () => {
+  it("shows one scoped model notice for live failure and attached recovery", async () => {
     for (const [errorKind, message] of [
+      ["context_window_exceeded", "This request exceeds the model's context window. Shorten your input or start a new session with /new."],
       ["empty_final_response", "No final reply from the model"],
       ["empty_final_response_length", "Output limit reached before the final reply"],
     ] as const) {
