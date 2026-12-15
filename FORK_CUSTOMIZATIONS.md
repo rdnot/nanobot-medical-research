@@ -13,7 +13,7 @@ is marked `# UPSTREAM` where that helps during merges.
 - `scrapling` – `main` plus a stealth-browser fetch tier. Differs in `web.py`,
   `tests/tools/test_web_fetch_scrapling.py`, `pyproject.toml` (`scrapling[fetchers]`), and `Dockerfile`.
 
-## Customizations (verified December 15, 2026 — upstream `406e0dc69` (v0.5.1), merge main `9693d6628`)
+## Customizations (verified December 15, 2026 — upstream `c0739fa5a`, merge main `b7bc7ede4`)
 
 ### `nanobot/agent/tools/web.py`
 - `WebFetchConfig.use_jina_reader` defaults to `False` — upstream moved the class to
@@ -23,6 +23,12 @@ is marked `# UPSTREAM` where that helps during merges.
   SSRF validation) → `_fetch_httpx` (upstream `PinnedDNSAsyncTransport` + env proxy mounts +
   `nanobot.execution.http.open_redirected_get`, every hop checked by `_validate_url_safe`, redirect
   bodies closed unread).
+- Proxy routing follows upstream (Dec 15 2026): a configured shared proxy replaces env proxies but
+  honors `NO_PROXY`. `_fetch_httpx` mirrors upstream's `_open_page` (`transport=PinnedDNSAsyncTransport()`,
+  `mounts=httpx_env_proxy_mounts(shared_proxy=proxy)`, no blanket `proxy=`), so `NO_PROXY` hosts go
+  direct and resolve locally; curl_cffi/libcurl reads `NO_PROXY` itself. On the `scrapling` branch,
+  `_browser_proxy(url, proxy)` applies the same host/subdomain rule to the browser tier (Chromium
+  ignores `NO_PROXY`).
   `RedirectBlockedError` is final and never retried by another tier. The configured
   `web.user_agent` is passed through both tiers.
 - `execute()`: HTTP status ≥ 400 → `ToolResult.error`; images detected via `_image_mime_for`
