@@ -250,7 +250,7 @@ def _decode_error_message(error: UnicodeDecodeError, offset: int) -> str:
 )
 class ReadFileTool(_FsTool):
     """Read file contents with optional line-based pagination."""
-    _scopes = {"core", "subagent", "memory"}
+    _scopes = {"core", "memory"}
 
     _MAX_CHARS = 768_000  # FORK: ~768 KB — ~192K tokens, fits within 256K-token context window
     _MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024  # UPSTREAM: reject oversized reads before loading
@@ -616,7 +616,7 @@ _DEFAULT_MAX_TOKENS = 8192
 )
 class WriteFileTool(_WritableFsTool):
     """Write content to a file, enforcing a size limit derived from the model's max_tokens."""  # FORK
-    _scopes = {"core", "subagent", "memory"}
+    _scopes = {"core", "memory"}
 
     @classmethod
     def create(cls, ctx: ToolContext) -> Tool:
@@ -685,7 +685,7 @@ class WriteFileTool(_WritableFsTool):
 )
 class ListDirTool(_FsTool):
     """List directory contents with optional recursion."""
-    _scopes = {"core", "subagent"}
+    _scopes = {"core"}
 
     _DEFAULT_MAX = 200
     _IGNORE_DIRS = {

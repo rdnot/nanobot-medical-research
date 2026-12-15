@@ -180,16 +180,13 @@ async def test_web_fetch_blocks_private_ips_localhost_and_dns_rebind(tmp_path, m
     assert rebind_calls["evil.example"] == 3
 
 
-@pytest.mark.asyncio
-async def test_web_fetch_proxy_resolution_and_no_proxy_routing(monkeypatch):
-    # Only requests that actually use the shared proxy may rely on its DNS.
+@pytest.mark.parametrize("shared_proxy", [None, "http://config-proxy.example:7890"])
+async def test_web_fetch_proxy_resolution_and_no_proxy_routing(monkeypatch, shared_proxy):
     # FORK: Jina is opt-in on the fork; run upstream's Jina path AND the fork's
     # tiered fetcher (httpx tier: one fetch, JSON extractor) through the same routes.
     for use_jina in (True, False):
         with monkeypatch.context() as mp:
-            tool = WebFetchTool(
-                config=WebFetchConfig(use_jina_reader=use_jina), proxy="http://config-proxy.example:7890",
-            )
+            tool = WebFetchTool(config=WebFetchConfig(use_jina_reader=use_jina), proxy=shared_proxy)
             mp.setenv("HTTPS_PROXY", "http://env-proxy.example:8080")
             mp.setenv("NO_PROXY", "example.com")
             seen = []
@@ -203,17 +200,12 @@ async def test_web_fetch_proxy_resolution_and_no_proxy_routing(monkeypatch):
                 result = await tool.execute(url="https://other.example/page")
                 assert json.loads(result)["extractor"] == ("jina" if use_jina else "json")
                 excluded = await tool.execute(url="https://example.com/page")
-            assert is_tool_error_result(excluded)
-            assert "Cannot resolve hostname" in json.loads(excluded)["error"]
+                assert is_tool_error_result(excluded)
+                assert "Cannot resolve hostname" in json.loads(excluded)["error"]
+                if not shared_proxy:
+                    direct = await tool.execute(url="http://other.example/page")
+                    assert "Cannot resolve hostname" in json.loads(direct)["error"]
             assert seen == (["other.example", "r.jina.ai"] if use_jina else ["other.example"])
-
-    # Env proxy alone still requires local DNS resolution
-    with monkeypatch.context() as mp:
-        mp.setenv("HTTPS_PROXY", "http://env-proxy.example:8080")
-        with patch("nanobot.security.network.socket.getaddrinfo", side_effect=socket.gaierror):
-            result = await WebFetchTool().execute(url="https://example.com/page")
-        assert is_tool_error_result(result)
-        assert "Cannot resolve hostname" in json.loads(result)["error"]
 
 
 @pytest.mark.parametrize("shared_proxy", [None, "http://shared.example:7890"])
