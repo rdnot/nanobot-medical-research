@@ -449,12 +449,14 @@ async def _fetch_httpx(url: str, proxy: str | None, user_agent: str) -> _FetchRe
     logger.debug("httpx fetch: {}", "proxy enabled" if proxy else "direct connection")
     try:
         async with (
+            # UPSTREAM routing (mirrors ``WebFetchTool._open_page``): a shared proxy
+            # replaces env proxies but honors NO_PROXY; direct routes always go
+            # through the pinned-DNS transport, so they resolve locally.
             httpx.AsyncClient(
-                proxy=proxy or None,
                 timeout=30.0,
                 headers=_fetch_headers(user_agent, impersonating=False),
-                transport=None if proxy else PinnedDNSAsyncTransport(),
-                mounts=None if proxy else httpx_env_proxy_mounts(),
+                transport=PinnedDNSAsyncTransport(),
+                mounts=httpx_env_proxy_mounts(shared_proxy=proxy),
             ) as client,
             open_redirected_get(
                 client, url,
@@ -1610,6 +1612,7 @@ class WebFetchTool(Tool):
     def _check_target(self, url: str) -> tuple[bool, str]:
         # FORK: route through the fork's single validation point (tests patch it);
         # a configured shared proxy owns final DNS resolution (upstream behavior).
+        # NO_PROXY routes still require local resolution in PinnedDNSAsyncTransport.
         return _validate_url_safe(url, trust_remote_dns=bool(self.proxy))
 
     # --- UPSTREAM: Optional Jina Reader support (verified redirect chain only) ---
@@ -1617,14 +1620,12 @@ class WebFetchTool(Tool):
     async def _open_page(
         self, url: str, *, timeout: float,
     ) -> AsyncGenerator[tuple[httpx.Response, tuple[str, ...]]]:
-        proxy = self.proxy or None
         async with (
             httpx.AsyncClient(
-                proxy=proxy,
                 timeout=timeout,
                 headers={"User-Agent": self.user_agent},
-                transport=None if proxy else PinnedDNSAsyncTransport(),
-                mounts=None if proxy else httpx_env_proxy_mounts(),
+                transport=PinnedDNSAsyncTransport(),
+                mounts=httpx_env_proxy_mounts(shared_proxy=self.proxy),
             ) as client,
             open_redirected_get(client, url, check_target=self._check_target) as page,
         ):
@@ -1649,7 +1650,11 @@ class WebFetchTool(Tool):
             jina_key = os.environ.get("JINA_API_KEY", "")
             if jina_key:
                 headers["Authorization"] = f"Bearer {jina_key}"
-            async with httpx.AsyncClient(proxy=self.proxy, timeout=20.0) as client:
+            async with httpx.AsyncClient(
+                timeout=20.0,
+                transport=httpx.AsyncHTTPTransport() if self.proxy else None,
+                mounts=httpx_env_proxy_mounts(shared_proxy=self.proxy) if self.proxy else None,
+            ) as client:
                 r = await client.get(f"https://r.jina.ai/{forwarded_url}", headers=headers)
                 if r.status_code == 429:
                     logger.debug("Jina Reader rate limited, falling back to tiered fetcher")
