@@ -41,6 +41,7 @@ from nanobot.security.network import (
     PinnedDNSAsyncTransport,
     UnsafeURLRequestError,
     httpx_env_proxy_mounts,
+    proxy_allows_remote_dns,
     resolve_url_target,
 )
 
@@ -395,9 +396,17 @@ def _resolve_url_safe(url: str, *, trust_remote_dns: bool = False) -> tuple[bool
 
 def _validate_url_safe(url: str, *, trust_remote_dns: bool = False) -> tuple[bool, str]:
     # FORK: single validation point for execute() and every tier's redirect hop.
-    # ``trust_remote_dns`` is set only when a configured shared proxy resolves DNS.
+    # ``trust_remote_dns`` comes from ``_proxy_owns_dns`` (a proxy resolves DNS).
     ok, error, _ = _resolve_url_safe(url, trust_remote_dns=trust_remote_dns)
     return ok, error
+
+
+def _proxy_owns_dns(url: str, proxy: str | None) -> bool:
+    # FORK: upstream's DNS-trust rule for every fork URL check: the selected shared
+    # proxy, else an environment proxy that applies to this URL, owns final DNS.
+    # Direct routes (incl. NO_PROXY) still resolve locally (PinnedDNSAsyncTransport;
+    # private/localhost targets stay blocked either way).
+    return proxy_allows_remote_dns(url, use_shared_proxy=bool(proxy))
 
 
 def _unsafe_url_request_error(exc: BaseException) -> str | None:
@@ -568,7 +577,7 @@ async def _fetch_curl_cffi(
         async with AsyncSession() as session:  # pyright: ignore[reportUnknownVariableType]
             current_url = url
             for _ in range(MAX_REDIRECTS + 1):
-                is_valid, error_msg, _ips = _resolve_url_safe(current_url, trust_remote_dns=bool(proxy))
+                is_valid, error_msg, _ips = _resolve_url_safe(current_url, trust_remote_dns=_proxy_owns_dns(current_url, proxy))
                 if not is_valid:
                     raise RedirectBlockedError(f"Redirect blocked: {error_msg}")
                 r: Any = await session.get(  # pyright: ignore[reportUnknownVariableType,reportUnknownMemberType]
@@ -583,7 +592,7 @@ async def _fetch_curl_cffi(
                 r_headers = {str(k).lower(): str(v) for k, v in cast(dict[str, Any], dict(r.headers)).items()}
                 if 300 <= status < 400 and r_headers.get("location"):
                     next_url = urljoin(current_url, r_headers["location"])
-                    is_valid, error_msg = _validate_url_safe(next_url, trust_remote_dns=bool(proxy))
+                    is_valid, error_msg = _validate_url_safe(next_url, trust_remote_dns=_proxy_owns_dns(next_url, proxy))
                     if not is_valid:
                         raise RedirectBlockedError(f"Redirect blocked: {error_msg}")
                     current_url = next_url
@@ -614,7 +623,7 @@ async def _fetch_httpx(url: str, proxy: str | None, user_agent: str) -> _FetchRe
             ) as client,
             open_redirected_get(
                 client, url,
-                check_target=lambda u: _validate_url_safe(u, trust_remote_dns=bool(proxy)),
+                check_target=lambda u: _validate_url_safe(u, trust_remote_dns=_proxy_owns_dns(u, proxy)),
             ) as (r, _chain),
         ):
             content = await r.aread()
@@ -1278,7 +1287,7 @@ def _extract_bbc_next_data(raw_html: str, extract_mode: str = "markdown") -> str
 )
 class WebSearchTool(Tool):
     """Search the web using configured provider."""
-    _scopes = {"core", "subagent"}
+    _scopes = {"core"}
 
     name = "web_search"  # pyright: ignore[reportIncompatibleMethodOverride, reportAssignmentType]
     description = (  # pyright: ignore[reportIncompatibleMethodOverride, reportAssignmentType]
@@ -2090,7 +2099,7 @@ class WebFetchTool(Tool):
     (Reddit, PubMed/PMC and NCBI Bookshelf go straight to the browser tier.)
     Extractor priority: site-specific (BBC) → trafilatura → readability → strip_tags
     """
-    _scopes = {"core", "subagent"}
+    _scopes = {"core"}
 
     name = "web_fetch"  # pyright: ignore[reportIncompatibleMethodOverride, reportAssignmentType]
     description = (  # pyright: ignore[reportIncompatibleMethodOverride, reportAssignmentType]
@@ -2353,10 +2362,9 @@ class WebFetchTool(Tool):
             return ToolResult.error(json.dumps({"error": str(e), "url": url}, ensure_ascii=False))
 
     def _check_target(self, url: str) -> tuple[bool, str]:
-        # FORK: route through the fork's single validation point (tests patch it);
-        # a configured shared proxy owns final DNS resolution (upstream behavior).
-        # NO_PROXY routes still require local resolution in PinnedDNSAsyncTransport.
-        return _validate_url_safe(url, trust_remote_dns=bool(self.proxy))
+        # FORK: route through the fork's single validation point (tests patch it)
+        # with upstream's DNS-trust rule (``_proxy_owns_dns``).
+        return _validate_url_safe(url, trust_remote_dns=_proxy_owns_dns(url, self.proxy))
 
     # --- UPSTREAM: Optional Jina Reader support (verified redirect chain only) ---
     @asynccontextmanager

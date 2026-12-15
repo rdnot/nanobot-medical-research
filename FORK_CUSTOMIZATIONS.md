@@ -13,7 +13,7 @@ is marked `# UPSTREAM` where that helps during merges.
 - `scrapling` – `main` plus a stealth-browser fetch tier. Differs in `web.py`,
   `tests/tools/test_web_fetch_scrapling.py`, `pyproject.toml` (`scrapling[fetchers]`), and `Dockerfile`.
 
-## Customizations (verified December 15, 2026 — upstream `c0739fa5a`, merge main `b7bc7ede4`)
+## Customizations (verified December 15, 2026 — upstream `94301ad0b`, merge main `6be15bd14`)
 
 ### `nanobot/agent/tools/web.py`
 - `WebFetchConfig.use_jina_reader` defaults to `False` — upstream moved the class to
@@ -29,6 +29,10 @@ is marked `# UPSTREAM` where that helps during merges.
   direct and resolve locally; curl_cffi/libcurl reads `NO_PROXY` itself. On the `scrapling` branch,
   `_browser_proxy(url, proxy)` applies the same host/subdomain rule to the browser tier (Chromium
   ignores `NO_PROXY`).
+- DNS trust follows upstream's `proxy_allows_remote_dns`: `_proxy_owns_dns(url, proxy)` (the shared
+  proxy, else an env proxy that applies to the URL) feeds `trust_remote_dns` for `_check_target` and
+  every curl_cffi/httpx redirect-hop check, so env-proxy-only setups can fetch hosts that only the
+  proxy can resolve; private/localhost targets stay blocked.
   `RedirectBlockedError` is final and never retried by another tier. The configured
   `web.user_agent` is passed through both tiers.
 - `execute()`: HTTP status ≥ 400 → `ToolResult.error`; images detected via `_image_mime_for`
