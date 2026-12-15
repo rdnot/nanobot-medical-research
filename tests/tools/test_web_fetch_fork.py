@@ -245,6 +245,39 @@ async def test_curl_cffi_tier_sends_custom_user_agent(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("shared_proxy", [None, "http://shared.example:7890"])
+async def test_curl_cffi_tier_routes_each_hop_through_proxy_routes(monkeypatch, shared_proxy):
+    # FORK: the curl_cffi tier follows upstream ``ProxyRoutes`` per hop: the proxy
+    # libcurl gets and the hop's DNS trust come from one snapshot (NO_PROXY hosts go
+    # direct and resolve locally; proxied hosts let the proxy resolve DNS).
+    monkeypatch.setenv("HTTPS_PROXY", "http://env.example:8080")
+    monkeypatch.setenv("NO_PROXY", ".example.com")
+    calls = _install_fake_curl_cffi(monkeypatch, {
+        "https://proxied.example/start": _FakeCurlResponse(302, {"location": "https://sub.example.com/page"}),
+        "https://sub.example.com/page": _FakeCurlResponse(200, {"content-type": "text/html"}, _HTML.encode()),
+    })
+    resolved: list[str] = []
+
+    def resolve(hostname, port, family=0, type_=0, proto=0, flags=0):
+        resolved.append(hostname)
+        if hostname == "proxied.example":
+            raise socket.gaierror("only the proxy can resolve this host")
+        return _fake_resolve_public(hostname, port)
+
+    with patch("nanobot.security.network.socket.getaddrinfo", resolve):
+        result = await web_module._fetch_curl_cffi(
+            "https://proxied.example/start", shared_proxy, web_module._DEFAULT_USER_AGENT,
+        )
+
+    assert result is not None and result[2] == 200
+    assert [(c["url"], c["proxy"]) for c in calls] == [
+        ("https://proxied.example/start", shared_proxy or "http://env.example:8080"),
+        ("https://sub.example.com/page", None),
+    ]
+    assert "sub.example.com" in resolved  # the direct (NO_PROXY) hop is checked with local DNS
+
+
+@pytest.mark.asyncio
 async def test_fetch_raw_falls_back_to_httpx_when_curl_cffi_unavailable(monkeypatch):
     monkeypatch.setitem(sys.modules, "curl_cffi", None)
     monkeypatch.setitem(sys.modules, "curl_cffi.requests", None)

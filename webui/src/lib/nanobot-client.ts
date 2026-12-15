@@ -18,11 +18,13 @@ import type {
   GoalStateWsPayload,
   WorkspaceScopePayload,
 } from "./types";
-import { webuiThreadCache } from "./webui-thread-cache";
+import { WebuiThreadCache } from "./webui-thread-cache";
+import { gatewayScope, type ReloadCache } from "./reload-cache";
 import { pendingTurnReply, replyStreamKey } from "./received-turn-reply";
 import { GatewayConnection } from "../../../packages/client-core/gateway-connection";
+import { GatewayRequests } from "../../../packages/client-core/gateway-requests";
 import { openGatewaySocket } from "./runtime";
-import { isStopCommand } from "./slash-command";
+import { GatewayOutbox } from "../../../packages/client-core/gateway-outbox";
 import { createSessionCatalog } from "./session-catalog";
 import { isChannelChatAlias } from "./session-identity";
 import { createSubagentTaskStore } from "./subagent-task-store";
@@ -148,37 +150,17 @@ export type StreamError =
 type ErrorHandler = (error: StreamError) => void;
 
 interface PendingRequest<T> {
+  chatId: string;
   resolve: (value: T) => void;
   reject: (err: Error) => void;
   timer: ReturnType<typeof setTimeout>;
 }
 
-interface PendingWebUIRequest extends PendingRequest<unknown> {
-  replayFrame?: string;
-}
+export { ChatCreationCancelledError } from "../../../packages/client-core/gateway-requests";
 
-class WebUIMutationError extends Error {
-  status: number;
-
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-    this.name = "WebUIMutationError";
-  }
-}
-
-export class ChatCreationCancelledError extends Error {
-  constructor(message = "chat creation cancelled") {
-    super(message);
-    this.name = "ChatCreationCancelledError";
-  }
-}
-
-type ChatRequestFrame = Extract<Outbound, { type: "new_chat" | "new_temporary_chat" | "fork_chat" }>;
-
-interface PendingChatRequest extends PendingRequest<string> {
-  frame: ChatRequestFrame & { request_id: string };
-  phase: "queued" | "sent";
+function schedule(delay: number, run: () => void) {
+  const timer = setTimeout(run, delay);
+  return () => clearTimeout(timer);
 }
 
 const SYSTEM_COMMAND_TURN_PREFIX = "webui-system:";
@@ -189,6 +171,7 @@ export function isSystemCommandTurnId(value: string | null | undefined): value i
 
 export interface NanobotClientOptions {
   url: string;
+  reloadCache?: ReloadCache;
   reconnect?: boolean;
   /** Maximum UTF-8 bytes accepted for one websocket message. */
   maxFrameBytes?: number;
@@ -292,33 +275,29 @@ export class NanobotClient {
   private knownChats = new Set<string>();
   /** Temporary chats are connection-owned and intentionally not reattached. */
   private temporaryChatIds = new Set<string>();
+  readonly threadCache: WebuiThreadCache;
   readonly sessionCatalog: ReturnType<typeof createSessionCatalog>;
   private readonly runs = new ClientRunLedger();
   readonly subagentTasks = createSubagentTaskStore(this);
   readonly runStore: Pick<ClientRunLedger, "subscribe" | "getSnapshot" | "subscribeActive" | "getActiveSnapshot"> = this.runs;
-  /** Last tracked application frame written, for conservative transport-error attribution. */
-  private lastSocketMessageSend: { chatId: string; turnId: string } | null = null;
-  private pendingChatRequest: PendingChatRequest | null = null;
-  private pendingTranscriptions = new Map<string, PendingRequest<string>>();
+  private readonly outbox: GatewayOutbox;
+  private readonly requests: GatewayRequests;
   private pendingSystemCommands = new Map<string, PendingRequest<SystemCommandReply>>();
-  private pendingWebUIRequests = new Map<string, PendingWebUIRequest>();
-  private sendQueue: Outbound[] = [];
   private maxFrameBytes: number | undefined;
   private socketFactory?: (url: string) => WebSocket;
   private currentUrl: string;
+  private readonly storageScope?: string;
   private readyChatId: string | null = null;
 
   constructor(options: NanobotClientOptions) {
     this.maxFrameBytes = this.normalizeMaxFrameBytes(options.maxFrameBytes);
     this.socketFactory = options.socketFactory;
     this.currentUrl = options.url;
+    this.storageScope = options.reloadCache?.scope;
     const { onReauth } = options;
     this.connection = new GatewayConnection({
       open: events => openGatewaySocket(this.currentUrl, events, this.socketFactory),
-      schedule(delay, run) {
-        const timer = setTimeout(run, delay);
-        return () => clearTimeout(timer);
-      },
+      schedule,
       refresh: onReauth && (() => {
         const controller = new AbortController();
         const done = onReauth(controller.signal).then(url => {
@@ -332,11 +311,38 @@ export class NanobotClient {
       message: data => this.handleMessage(data),
       disconnected: (retry, code) => this.handleClose(retry, code),
     });
-    this.sessionCatalog = createSessionCatalog(this, options.url);
+    const fits = (data: string) => this.maxFrameBytes === undefined
+      || new TextEncoder().encode(data).byteLength <= this.maxFrameBytes;
+    this.outbox = new GatewayOutbox(this.connection, this.runs, {
+      fits,
+      effects: effects => this.applyRunEffects(effects),
+      submitted: ({ chat_id, turn_id, content }, ownsRun) => {
+        if (!this.temporaryChatIds.has(chat_id)) this.knownChats.add(chat_id);
+        if (ownsRun && turn_id && content.trim()) this.recordTurnPrompt(chat_id, turn_id, content);
+      },
+      tooBig: (chatId, turnId, submitted) => {
+        if (isSystemCommandTurnId(turnId)) this.rejectSystemCommand(turnId, "message_too_big");
+        this.emitError({ kind: "message_too_big", ...(chatId ? { chatId } : {}), ...(turnId ? { turnId } : {}) });
+        if (submitted && chatId && turnId && !isSystemCommandTurnId(turnId)) {
+          this.dispatch(chatId, { event: "error", detail: "message_too_big", chat_id: chatId, turn_id: turnId });
+        }
+      },
+    });
+    this.requests = new GatewayRequests(this.connection, {
+      requestId: () => crypto.randomUUID(),
+      schedule, fits,
+      written: () => this.outbox.otherWritten(),
+    });
+    this.threadCache = new WebuiThreadCache(options.reloadCache);
+    this.sessionCatalog = createSessionCatalog(this, options.reloadCache);
   }
 
   get status(): ConnectionStatus {
     return this.connection.getSnapshot();
+  }
+
+  get connectionSession(): symbol | undefined {
+    return this.connection.writableSession;
   }
 
   get defaultChatId(): string | null {
@@ -349,8 +355,7 @@ export class NanobotClient {
 
   /** Stable browser preference namespace without authentication or query parameters. */
   get preferenceScope(): string {
-    const url = new URL(this.currentUrl, window.location.href);
-    return `${url.protocol}//${url.host}${url.pathname}`;
+    return this.storageScope ?? gatewayScope(this.currentUrl);
   }
 
   /** Set the URL and optional socket factory for the next connection. */
@@ -550,11 +555,7 @@ export class NanobotClient {
           for (const handler of this.runCompletionHandlers) handler(effect.chatId);
           break;
         case "discard-send":
-          this.sendQueue = this.sendQueue.filter((frame) => !(
-            frame.type === "message"
-            && frame.chat_id === effect.chatId
-            && frame.turn_id === effect.turnId
-          ));
+          this.outbox.discard(effect.chatId, effect.turnId);
           break;
         case "prune-inbound":
         case "prune-lifecycle-inbound": {
@@ -645,12 +646,7 @@ export class NanobotClient {
 
   /** Cancel an in-flight new_chat / fork_chat request so the composer is not wedged. */
   cancelPendingChat(): boolean {
-    const pending = this.pendingChatRequest;
-    if (!pending) return false;
-    this.pendingChatRequest = null;
-    clearTimeout(pending.timer);
-    pending.reject(new ChatCreationCancelledError());
-    return true;
+    return this.requests.cancelPendingChat();
   }
 
   discardTemporaryChat(chatId: string): void {
@@ -660,133 +656,28 @@ export class NanobotClient {
   }
 
   /** Ask the server to provision a new chat_id; resolves with the assigned id. */
-  newChat(timeoutMs: number = 5_000, workspaceScope?: WorkspaceScopePayload | null): Promise<string> {
-    return this.requestChat({
-      type: "new_chat",
-      ...(workspaceScope ? { workspace_scope: workspaceScope } : {}),
-    }, timeoutMs, "newChat");
+  newChat(timeoutMs?: number, workspaceScope?: WorkspaceScopePayload | null): Promise<string> {
+    return this.requests.createChat({ type: "new_chat", workspace_scope: workspaceScope ?? undefined }, timeoutMs);
   }
 
   /** Ask the WebUI gateway to create a connection-owned non-persistent chat. */
-  newTemporaryChat(timeoutMs: number = 5_000): Promise<string> {
-    return this.requestChat({ type: "new_temporary_chat" }, timeoutMs, "newTemporaryChat");
-  }
-
-  private requestChat(frame: ChatRequestFrame, timeoutMs: number, name: string): Promise<string> {
-    if (this.connection.intentionallyClosed) return Promise.reject(new Error("socket closed"));
-    if (this.pendingChatRequest) return Promise.reject(new Error("newChat already in flight"));
-    return new Promise<string>((resolve, reject) => {
-      const pending: PendingChatRequest = {
-        frame: { ...frame, request_id: crypto.randomUUID() },
-        phase: "queued", resolve, reject,
-        timer: setTimeout(() => {
-          const sent = pending.phase === "sent";
-          this.pendingChatRequest = null;
-          reject(new Error(`${name} timed out${sent ? "; creation outcome is unknown" : " before sending"}`));
-        }, timeoutMs),
-      };
-      this.pendingChatRequest = pending;
-      this.sendPendingChat();
-    });
-  }
-
-  private sendPendingChat(): void {
-    const pending = this.pendingChatRequest;
-    if (!pending || pending.phase !== "queued" || !this.connection.writableSession) return;
-    if (this.rawSend(pending.frame)) {
-      pending.phase = "sent";
-    } else {
-      this.rejectPendingChat("Could not send chat request");
-    }
-  }
-
-  private rejectPendingChat(detail: string): void {
-    const pending = this.pendingChatRequest;
-    if (!pending) return;
-    this.pendingChatRequest = null;
-    clearTimeout(pending.timer);
-    pending.reject(new Error(detail));
+  newTemporaryChat(timeoutMs?: number): Promise<string> {
+    return this.requests.createChat({ type: "new_temporary_chat" }, timeoutMs);
   }
 
   transcribeAudio(
     dataUrl: string,
     options?: { durationMs?: number; timeoutMs?: number },
   ): Promise<string> {
-    const requestId = crypto.randomUUID();
-    const timeoutMs = options?.timeoutMs ?? 120_000;
-    return new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pendingTranscriptions.delete(requestId);
-        reject(new Error("transcription timed out"));
-      }, timeoutMs);
-      this.pendingTranscriptions.set(requestId, { resolve, reject, timer });
-      this.queueSend({
-        type: "transcribe_audio",
-        request_id: requestId,
-        data_url: dataUrl,
-        ...(options?.durationMs !== undefined ? { duration_ms: options.durationMs } : {}),
-      });
-    });
+    return this.requests.transcribeAudio(dataUrl, options);
   }
 
-  /**
-   * Send one WebUI mutation over the authenticated socket. Pending requests are
-   * replayed with the same request_id after reconnect so the gateway can join or
-   * replay the original operation, except gateway.stop: confirmation applies to
-   * this connection only. A client-side timeout still ends all retries.
-   */
   requestMutation<T>(
     action: string,
-    payload: Record<string, unknown> = {},
-    timeoutMs: number = 20_000,
+    payload?: Record<string, unknown>,
+    timeoutMs?: number,
   ): Promise<T> {
-    if (!this.connection.writableSession) {
-      return Promise.reject(
-        new WebUIMutationError(503, "WebUI connection is not open"),
-      );
-    }
-    const requestId = crypto.randomUUID();
-    const frame: Outbound = {
-      type: "webui_request",
-      request_id: requestId,
-      action,
-      payload,
-    };
-    if (!this.frameFitsTransport(frame)) {
-      return Promise.reject(
-        new WebUIMutationError(413, "WebUI mutation payload is too large"),
-      );
-    }
-
-    return new Promise<T>((resolve, reject) => {
-      let serializedFrame: string;
-      try {
-        serializedFrame = JSON.stringify(frame);
-      } catch {
-        reject(new WebUIMutationError(503, "Could not encode WebUI request"));
-        return;
-      }
-      const timer = setTimeout(() => {
-        this.pendingWebUIRequests.delete(requestId);
-        reject(
-          new WebUIMutationError(
-            504,
-            `WebUI request timed out after ${timeoutMs}ms`,
-          ),
-        );
-      }, timeoutMs);
-      this.pendingWebUIRequests.set(requestId, {
-        resolve: (value) => resolve(value as T),
-        reject,
-        timer,
-        replayFrame: action === "gateway.stop" ? undefined : serializedFrame,
-      });
-      if (!this.connection.send(serializedFrame)) {
-        clearTimeout(timer);
-        this.pendingWebUIRequests.delete(requestId);
-        reject(new WebUIMutationError(503, "Could not send WebUI request"));
-      }
-    });
+    return this.requests.requestMutation<T>(action, payload, timeoutMs);
   }
 
   /** Ask the server to create a non-destructive fork before a user-message index. */
@@ -794,14 +685,14 @@ export class NanobotClient {
     sourceChatId: string,
     beforeUserIndex: number,
     title?: string,
-    timeoutMs: number = 5_000,
+    timeoutMs?: number,
   ): Promise<string> {
-    return this.requestChat({
+    return this.requests.createChat({
       type: "fork_chat",
       source_chat_id: sourceChatId,
       before_user_index: beforeUserIndex,
       ...(title?.trim() ? { title: title.trim() } : {}),
-    }, timeoutMs, "forkChat");
+    }, timeoutMs);
   }
 
   attach(chatId: string, { includeStreams = false } = {}): void {
@@ -894,12 +785,8 @@ export class NanobotClient {
       startsNewRun?: boolean;
     },
   ): boolean {
-    // A late stop can cancel a different turn. Neither it nor shell input may be queued.
     const slash = content.trimStart().startsWith("/");
-    const liveOnly = options?.userShell || (slash && isStopCommand(content));
-    if (liveOnly && !this.connection.writableSession) return false;
     const temporary = this.temporaryChatIds.has(chatId);
-    if (!temporary) this.knownChats.add(chatId);
     const frame: Outbound = {
       type: "message",
       chat_id: chatId,
@@ -920,37 +807,9 @@ export class NanobotClient {
       webui: true,
       ...(slash ? { locale: i18n.resolvedLanguage || resolveInitialLocale() } : {}),
     };
-    if (!this.frameFitsTransport(frame)) {
-      if (options?.turnId && isSystemCommandTurnId(options.turnId)) {
-        this.rejectSystemCommand(options.turnId, "message_too_big");
-      }
-      this.emitError({
-        kind: "message_too_big",
-        chatId,
-        ...(options?.turnId ? { turnId: options.turnId } : {}),
-      });
-      return false;
-    }
-    if (options?.turnId && !isSystemCommandTurnId(options.turnId)) {
-      if (options.startsNewRun !== false && content.trim()) {
-        this.recordTurnPrompt(chatId, options.turnId, content);
-      }
-      this.applyRunEffects(this.runs.transition({
-        kind: "submit",
-        chatId,
-        turnId: options.turnId,
-        role: options.startsNewRun === false ? "supplement" : "candidate-owner",
-      }));
-    }
-    if (liveOnly) {
-      if (this.rawSend(frame)) return true;
-      if (options?.turnId && !options.userShell) {
-        this.applyRunEffects(this.runs.transition({ kind: "reject", chatId, turnId: options.turnId }));
-      }
-      return false;
-    }
-    this.queueSend(frame);
-    return true;
+    const role = isSystemCommandTurnId(options?.turnId) ? "system"
+      : options?.startsNewRun === false ? "supplement" : "candidate-owner";
+    return this.outbox.send(frame, role);
   }
 
   sendSystemCommand(chatId: string, command: string, { timeoutMs = 5_000, ...options }: {
@@ -960,10 +819,9 @@ export class NanobotClient {
     const turnId = `${SYSTEM_COMMAND_TURN_PREFIX}${crypto.randomUUID()}`;
     return new Promise<SystemCommandReply>((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.pendingSystemCommands.delete(turnId);
-        reject(new Error("system command timed out"));
+        this.rejectSystemCommand(turnId, "system command timed out");
       }, timeoutMs);
-      this.pendingSystemCommands.set(turnId, { resolve, reject, timer });
+      this.pendingSystemCommands.set(turnId, { chatId, resolve, reject, timer });
       if (!this.sendMessage(chatId, normalized, undefined, { ...options, turnId })) {
         this.rejectSystemCommand(turnId, "Could not send system command");
       }
@@ -973,11 +831,7 @@ export class NanobotClient {
   setWorkspaceScope(chatId: string, workspaceScope: WorkspaceScopePayload): void {
     if (this.temporaryChatIds.has(chatId)) return;
     this.knownChats.add(chatId);
-    this.queueSend({
-      type: "set_workspace_scope",
-      chat_id: chatId,
-      workspace_scope: workspaceScope,
-    });
+    this.outbox.setWorkspaceScope(chatId, workspaceScope);
   }
 
   archiveSessions(keys: string[], archived: boolean): Promise<{ ok: true }> {
@@ -993,12 +847,8 @@ export class NanobotClient {
     for (const chatId of this.knownChats) {
       this.attach(chatId, { includeStreams: this.transcriptHandlers.has(chatId) });
     }
-    for (const pending of this.pendingWebUIRequests.values()) {
-      if (pending.replayFrame) this.connection.send(pending.replayFrame);
-    }
-    const queued = this.sendQueue.splice(0);
-    for (const frame of queued) this.queueSend(frame);
-    this.sendPendingChat();
+    this.requests.opened();
+    this.outbox.opened();
   }
 
   private handleMessage(raw: string): void {
@@ -1027,20 +877,8 @@ export class NanobotClient {
       return;
     }
 
-    if (parsed.event === "webui_response") {
-      const pending = this.pendingWebUIRequests.get(parsed.request_id);
-      if (!pending) return;
-      clearTimeout(pending.timer);
-      this.pendingWebUIRequests.delete(parsed.request_id);
-      if (parsed.ok) {
-        pending.resolve(parsed.result);
-      } else {
-        const status = Number.isFinite(parsed.error?.status)
-          ? parsed.error.status
-          : 500;
-        const message = parsed.error?.message || "WebUI mutation failed";
-        pending.reject(new WebUIMutationError(status, message));
-      }
+    if (parsed.event === "webui_response" || parsed.event === "transcription_result" || parsed.event === "transcription_error") {
+      this.requests.reply(parsed);
       return;
     }
 
@@ -1048,24 +886,22 @@ export class NanobotClient {
       const chatId = parsed.chat_id;
       const key = this.sessionKeyForChat(chatId);
       if (key) {
-        webuiThreadCache.delete(key);
+        this.threadCache.delete(key);
         this.subagentTasks.invalidate(key);
       }
       this.pendingInboundByChat.delete(chatId);
       this.disconnectedStreamsByChat.delete(chatId);
       this.turnPromptsByChat.delete(chatId);
+      this.outbox.discard(chatId);
       this.applyRunEffects(this.runs.transition({ kind: "forget", chatId }));
       this.dispatch(chatId, parsed);
       this.emitSessionUpdate(chatId, "history_invalidated");
       return;
     }
     if (parsed.event === "error" && parsed.request_id !== undefined) {
-      const pending = this.pendingChatRequest;
-      if (pending && pending.phase !== "queued" && pending.frame.request_id === parsed.request_id) {
-        this.rejectPendingChat([parsed.detail, parsed.reason].filter(Boolean).join(":") || "server error");
-        if (parsed.detail === "workspace_scope_rejected") {
-          this.emitError({ kind: "workspace_scope_rejected", reason: parsed.reason });
-        }
+      const detail = [parsed.detail, parsed.reason].filter(Boolean).join(":") || "server error";
+      if (this.requests.chatError(parsed.request_id, detail) && parsed.detail === "workspace_scope_rejected") {
+        this.emitError({ kind: "workspace_scope_rejected", reason: parsed.reason });
       }
       return;
     }
@@ -1128,14 +964,8 @@ export class NanobotClient {
     }
 
     if (parsed.event === "attached") {
-      const pending = this.pendingChatRequest;
       const known = this.knownChats.has(parsed.chat_id) || this.temporaryChatIds.has(parsed.chat_id);
-      const matches = pending?.phase === "sent" && parsed.request_id === pending.frame.request_id;
-      if (matches) {
-        clearTimeout(pending.timer);
-        this.pendingChatRequest = null;
-        pending.resolve(parsed.chat_id);
-      }
+      const matches = this.requests.attached(parsed.request_id, parsed.chat_id);
       if (!matches && parsed.request_id !== undefined && !known) {
         // A late success is not a new user selection; temporary resources need disposal.
         if (parsed.temporary) this.rawSend({ type: "discard_temporary_chat", chat_id: parsed.chat_id });
@@ -1163,16 +993,6 @@ export class NanobotClient {
 
     if (parsed.event === "runtime_model_updated") {
       this.emitRuntimeModelUpdate(parsed.model_name || null, parsed.model_preset ?? null);
-      return;
-    }
-
-    if (parsed.event === "transcription_result") {
-      this.resolveTranscription(parsed.request_id, parsed.text);
-      return;
-    }
-
-    if (parsed.event === "transcription_error") {
-      this.rejectTranscription(parsed.request_id, parsed.detail || "error");
       return;
     }
 
@@ -1282,41 +1102,9 @@ export class NanobotClient {
     this.receipts.close();
     this.clearTemporaryChats();
     this.taintPendingDisconnectedStreams();
-    this.rejectPendingChat("socket closed");
-    this.rejectAllTranscriptions("socket closed");
-    for (const [id, pending] of this.pendingWebUIRequests) {
-      if (willReconnect && pending.replayFrame) continue;
-      clearTimeout(pending.timer);
-      pending.reject(new WebUIMutationError(503, "Socket closed before WebUI response"));
-      this.pendingWebUIRequests.delete(id);
-    }
-    for (const pending of this.pendingSystemCommands.values()) {
-      clearTimeout(pending.timer);
-      pending.reject(new Error("socket closed"));
-    }
-    this.pendingSystemCommands.clear();
-    // Surface structured reasons *before* reconnect logic so the UI can
-    // display the error even while the client transparently reconnects.
-    // Browsers populate ``CloseEvent.code`` with the wire-level close code;
-    // 1009 = Message Too Big (server's max frame guard).
-    if (code === 1009) {
-      const rejected = this.runs.soleSentTurn(this.lastSocketMessageSend);
-      if (rejected) {
-        this.applyRunEffects(this.runs.transition({ kind: "reject", ...rejected }));
-        this.emitError({ kind: "message_too_big", ...rejected });
-        this.dispatch(rejected.chatId, {
-          event: "error",
-          detail: "message_too_big",
-          chat_id: rejected.chatId,
-          turn_id: rejected.turnId,
-        });
-      } else {
-        // A close frame cannot identify one message among multiplexed sends.
-        this.emitError({ kind: "message_too_big" });
-      }
-    }
-    this.applyRunEffects(this.runs.transition({ kind: "transport-lost" }));
-    this.lastSocketMessageSend = null;
+    this.requests.disconnected(willReconnect);
+    for (const id of this.pendingSystemCommands.keys()) this.rejectSystemCommand(id, "socket closed");
+    this.outbox.disconnected(code);
   }
 
   private emitError(error: StreamError): void {
@@ -1329,39 +1117,12 @@ export class NanobotClient {
     }
   }
 
-  private resolveTranscription(requestId: string, text: string): void {
-    const pending = this.pendingTranscriptions.get(requestId);
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    this.pendingTranscriptions.delete(requestId);
-    pending.resolve(text);
-  }
-
-  private rejectTranscription(requestId: string | undefined, detail: string): void {
-    if (!requestId) {
-      this.rejectAllTranscriptions(detail);
-      return;
-    }
-    const pending = this.pendingTranscriptions.get(requestId);
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    this.pendingTranscriptions.delete(requestId);
-    pending.reject(new Error(detail));
-  }
-
-  private rejectAllTranscriptions(detail: string): void {
-    for (const [requestId, pending] of this.pendingTranscriptions) {
-      clearTimeout(pending.timer);
-      pending.reject(new Error(detail));
-      this.pendingTranscriptions.delete(requestId);
-    }
-  }
-
   private resolveSystemCommand(turnId: string, reply: SystemCommandReply): void {
     const pending = this.pendingSystemCommands.get(turnId);
     if (!pending) return;
     clearTimeout(pending.timer);
     this.pendingSystemCommands.delete(turnId);
+    this.outbox.discard(pending.chatId, turnId);
     pending.resolve(reply);
   }
 
@@ -1370,11 +1131,8 @@ export class NanobotClient {
     if (!pending) return;
     clearTimeout(pending.timer);
     this.pendingSystemCommands.delete(turnId);
+    this.outbox.discard(pending.chatId, turnId);
     pending.reject(new Error(detail));
-  }
-
-  private queueSend(frame: Outbound): void {
-    if (!this.connection.writableSession || !this.rawSend(frame)) this.sendQueue.push(frame);
   }
 
   private clearTemporaryChats(): void {
@@ -1438,28 +1196,11 @@ export class NanobotClient {
     this.disconnectedStreamsByChat.delete(chatId);
     this.turnPromptsByChat.delete(chatId);
     const effects = this.runs.transition({ kind: "forget", chatId });
-    this.sendQueue = this.sendQueue.filter((frame) => (
-      !("chat_id" in frame) || frame.chat_id !== chatId
-    ));
-    if (this.lastSocketMessageSend?.chatId === chatId) this.lastSocketMessageSend = null;
+    this.outbox.discard(chatId);
     this.applyRunEffects(effects);
   }
 
-  private frameFitsTransport(frame: Outbound): boolean {
-    if (this.maxFrameBytes === undefined) return true;
-    return new TextEncoder().encode(JSON.stringify(frame)).byteLength <= this.maxFrameBytes;
-  }
-
-  private rawSend(frame: Outbound): boolean {
-    if (!this.connection.send(JSON.stringify(frame))) return false;
-    this.lastSocketMessageSend = null;
-    if (frame.type === "message" && frame.turn_id) {
-      const ref = { chatId: frame.chat_id, turnId: frame.turn_id };
-      if (this.runs.hasPendingSend(ref)) {
-        this.applyRunEffects(this.runs.transition({ kind: "written", ...ref }));
-        this.lastSocketMessageSend = ref;
-      }
-    }
-    return true;
+  private rawSend(frame: Outbound): void {
+    if (this.connection.send(JSON.stringify(frame))) this.outbox.otherWritten();
   }
 }
