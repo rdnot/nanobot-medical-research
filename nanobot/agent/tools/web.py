@@ -16,7 +16,6 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any, cast
 from urllib.parse import parse_qsl, quote, urljoin, urlparse
-from urllib.request import getproxies
 
 import httpx
 from ddgs.exceptions import DDGSException
@@ -920,28 +919,15 @@ def _reddit_legacy_url(url: str) -> str | None:
 
 
 def _browser_proxy(url: str, proxy: str | None) -> str | None:
-    """Shared proxy for the browser tier, or ``None`` when NO_PROXY excludes ``url``.
+    """Proxy for the browser tier, or ``None`` when ``url`` goes direct.
 
-    FORK (scrapling): Chromium ignores the NO_PROXY environment variable, so
-    mirror upstream's routing (``httpx_env_proxy_mounts(shared_proxy=...)``: a
-    shared proxy replaces env proxies but not NO_PROXY exclusions). Entries
-    match the host itself and its subdomains; ``*`` excludes everything.
+    FORK (scrapling): Chromium ignores the proxy environment (incl. NO_PROXY), so
+    hand it upstream's ``ProxyRoutes`` route for ``url``: the shared proxy, else an
+    environment proxy, minus NO_PROXY exclusions (host, subdomains, ``*.``, scheme
+    and port rules; ``*`` = all direct). This is the same route every other tier
+    uses and the one the SSRF check trusts for DNS.
     """
-    if not proxy:
-        return proxy
-    host = (urlparse(url).hostname or "").lower().strip("[]")
-    for raw_entry in getproxies().get("no", "").split(","):
-        entry = raw_entry.strip().lower()
-        if not entry:
-            continue
-        if entry == "*":
-            return None
-        if "://" in entry:
-            entry = urlparse(entry).hostname or ""
-        entry = entry.strip("[]").lstrip(".")
-        if entry and (host == entry or host.endswith(f".{entry}")):
-            return None
-    return proxy
+    return ProxyRoutes(proxy).proxy_for(url)
 
 
 async def _fetch_raw(

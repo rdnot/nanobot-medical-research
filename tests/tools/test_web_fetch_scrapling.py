@@ -34,7 +34,6 @@ def _clear_proxy_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (*_PROXY_ENV_VARS, "NO_PROXY", "no_proxy"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr("nanobot.security.network.getproxies", getproxies_environment)
-    monkeypatch.setattr(web_module, "getproxies", getproxies_environment)  # browser-tier NO_PROXY
 
 
 def _fake_resolve_public(hostname, port, family=0, type_=0, proto=0, flags=0):
@@ -334,6 +333,9 @@ async def test_browser_tier_honors_no_proxy_with_shared_proxy(monkeypatch):
         ("example.com", shared),
         ("nih.gov", None),
         (".nlm.nih.gov", None),
+        ("*.nlm.nih.gov", None),  # upstream ProxyRoutes wildcard rule
+        ("pmc.ncbi.nlm.nih.gov:8443", shared),  # port rules only match that port
+        ("http://pmc.ncbi.nlm.nih.gov", shared),  # scheme rules only match that scheme
         ("lm.nih.gov", shared),  # suffix match needs a label boundary
         ("example.com, *", None),
         ("https://pmc.ncbi.nlm.nih.gov", None),
@@ -347,6 +349,14 @@ async def test_browser_tier_honors_no_proxy_with_shared_proxy(monkeypatch):
         assert calls[0]["session"]["proxy"] == expected, no_proxy
 
     monkeypatch.setenv("NO_PROXY", "*")
+    assert web_module._browser_proxy(url, None) is None
+
+    # FORK: without a shared proxy the browser follows the environment proxy too,
+    # matching the route the SSRF check trusts for DNS.
+    monkeypatch.setenv("HTTPS_PROXY", "http://env.example:8080")
+    monkeypatch.setenv("NO_PROXY", "")
+    assert web_module._browser_proxy(url, None) == "http://env.example:8080"
+    monkeypatch.setenv("NO_PROXY", "nih.gov")
     assert web_module._browser_proxy(url, None) is None
 
 
