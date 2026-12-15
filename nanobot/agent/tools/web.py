@@ -16,6 +16,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any, cast
 from urllib.parse import parse_qsl, quote, urljoin, urlparse
+from urllib.request import getproxies
 
 import httpx
 from ddgs.exceptions import DDGSException
@@ -910,6 +911,31 @@ def _reddit_legacy_url(url: str) -> str | None:
     return parsed._replace(netloc="old.reddit.com").geturl()
 
 
+def _browser_proxy(url: str, proxy: str | None) -> str | None:
+    """Shared proxy for the browser tier, or ``None`` when NO_PROXY excludes ``url``.
+
+    FORK (scrapling): Chromium ignores the NO_PROXY environment variable, so
+    mirror upstream's routing (``httpx_env_proxy_mounts(shared_proxy=...)``: a
+    shared proxy replaces env proxies but not NO_PROXY exclusions). Entries
+    match the host itself and its subdomains; ``*`` excludes everything.
+    """
+    if not proxy:
+        return proxy
+    host = (urlparse(url).hostname or "").lower().strip("[]")
+    for raw_entry in getproxies().get("no", "").split(","):
+        entry = raw_entry.strip().lower()
+        if not entry:
+            continue
+        if entry == "*":
+            return None
+        if "://" in entry:
+            entry = urlparse(entry).hostname or ""
+        entry = entry.strip("[]").lstrip(".")
+        if entry and (host == entry or host.endswith(f".{entry}")):
+            return None
+    return proxy
+
+
 async def _fetch_raw(
     url: str, proxy: str | None = None, user_agent: str | None = None
 ) -> _FetchResult:
@@ -959,7 +985,7 @@ async def _fetch_raw(
             logger.debug("curl_cffi result insufficient (status {}) → browser tier", status)
 
     browser_result = await _fetch_scrapling(
-        url, proxy, curl_result[0] if curl_result is not None else None,
+        url, _browser_proxy(url, proxy), curl_result[0] if curl_result is not None else None,
         is_pubmed=is_pubmed, is_bookshelf=is_bookshelf,
     )
     if browser_result is not None:

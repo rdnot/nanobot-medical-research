@@ -34,6 +34,7 @@ def _clear_proxy_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (*_PROXY_ENV_VARS, "NO_PROXY", "no_proxy"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr("nanobot.security.network.getproxies", getproxies_environment)
+    monkeypatch.setattr(web_module, "getproxies", getproxies_environment)  # browser-tier NO_PROXY
 
 
 def _fake_resolve_public(hostname, port, family=0, type_=0, proto=0, flags=0):
@@ -314,6 +315,39 @@ async def test_browser_tier_skipped_when_scrapling_missing(monkeypatch):
     monkeypatch.setattr(web_module, "_fetch_httpx", _httpx)
     _c, _h, _s, fetcher = await web_module._fetch_raw("https://www.reddit.com/r/x/comments/1/")
     assert fetcher == "httpx"
+
+
+@pytest.mark.asyncio
+async def test_browser_tier_honors_no_proxy_with_shared_proxy(monkeypatch):
+    """Chromium ignores NO_PROXY, so the browser tier applies upstream's shared-proxy
+    routing itself: NO_PROXY hosts (and their subdomains) launch without the proxy."""
+
+    async def _unexpected_curl(url, proxy, user_agent):
+        raise AssertionError("curl_cffi tier must be skipped for PMC")
+
+    monkeypatch.setattr(web_module, "_fetch_curl_cffi", _unexpected_curl)
+    article = '<html><body><div id="main-content"><section class="abstract">Abstract.</section></div></body></html>'
+    url = "https://pmc.ncbi.nlm.nih.gov/articles/PMC1/"
+    shared = "http://shared.example:7890"
+    cases = [
+        ("", shared),
+        ("example.com", shared),
+        ("nih.gov", None),
+        (".nlm.nih.gov", None),
+        ("lm.nih.gov", shared),  # suffix match needs a label boundary
+        ("example.com, *", None),
+        ("https://pmc.ncbi.nlm.nih.gov", None),
+    ]
+    for no_proxy, expected in cases:
+        calls: list[dict[str, Any]] = []
+        _install_fake_scrapling(monkeypatch, [_FakePage(article)], calls)
+        monkeypatch.setenv("NO_PROXY", no_proxy)
+        _c, _h, _s, fetcher = await web_module._fetch_raw(url, proxy=shared)
+        assert fetcher == "scrapling"
+        assert calls[0]["session"]["proxy"] == expected, no_proxy
+
+    monkeypatch.setenv("NO_PROXY", "*")
+    assert web_module._browser_proxy(url, None) is None
 
 
 # ---------------------------------------------------------------------------
