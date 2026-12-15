@@ -12,7 +12,6 @@ import { nonModelFailureLine } from "../../../packages/client-events/turn-failur
 import { modelFailureLine, resolveModelRequestFailureCopy, isImageRequestFailure } from "@/lib/model-request-failure";
 import { persistedCanonicalRunState } from "@/lib/canonical-run-snapshot";
 import { historyContentSnapshot, sameHistoryContent } from "@/lib/thread-display-projection";
-import { webuiThreadCache } from "@/lib/webui-thread-cache";
 import { isReplyBoundary, mountedStreamText, mountedTurnPrompt, receivedTurnReply, replyStreamKey, type ReplyBoundary } from "@/lib/received-turn-reply";
 import { ThreadTranscript, type ThreadPaging, type ThreadRead, type ThreadTranscriptSnapshot } from "@/lib/thread-transcript";
 import type { ThreadMessageCache } from "@/lib/thread-message-cache";
@@ -79,6 +78,29 @@ export interface SendOptions {
   finalizeActiveTurn?: boolean;
   /** Append guidance to the running turn without detaching its active answer segment. */
   continueActiveTurn?: boolean;
+}
+
+export function createSendingMessage(content: string, images?: SendAttachment[], options?: SendOptions) {
+  const turnId = crypto.randomUUID();
+  return {
+    id: crypto.randomUUID(),
+    inputId: `user:${turnId}`,
+    role: "user",
+    content: options?.quotedContext ? formatQuotedUserMessage(content, options.quotedContext) : content,
+    turnId,
+    turnPhase: "user",
+    turnSeq: 0,
+    deliveryStatus: "sending",
+    createdAt: Date.now(),
+    ...(images?.length ? { media: images.map(({ preview }) => (
+      preview.kind === "video" && preview.url?.startsWith("data:")
+        ? { kind: preview.kind, name: preview.name }
+        : preview
+    )) } : {}),
+    ...(options?.cliApps?.length ? { cliApps: options.cliApps } : {}),
+    ...(options?.mcpPresets?.length ? { mcpPresets: options.mcpPresets } : {}),
+    ...(options?.sessionMentions?.length ? { sessionMentions: options.sessionMentions } : {}),
+  } satisfies UIMessage;
 }
 
 export interface SubmittedTurn {
@@ -197,6 +219,7 @@ export function useNanobotStream(
     content: string,
     images?: SendAttachment[],
     options?: SendOptions,
+    prepared?: ReturnType<typeof createSendingMessage>,
   ) => SubmittedTurn | null;
   recallTurn: (turnId: string) => void;
   transcribeAudio: (dataUrl: string, options?: { durationMs?: number }) => Promise<string>;
@@ -581,7 +604,6 @@ export function useNanobotStream(
     if (!client.getRunState(chatId)?.active) setRetryStatus(null);
   }, [chatId, client]);
 
-  const reconnectBoundary = useRef<{ owner: ThreadTranscript; revision: number } | null>(null);
   const invalidatedRead = useRef<{ owner: ThreadTranscript; read: ThreadRead } | null>(null);
   const resetHistory = useCallback(() => {
     drainStreamEvents();
@@ -632,15 +654,10 @@ export function useNanobotStream(
         : ownRead ? read : owner.begin(seed ? "initial" : "latest");
       const canonical = body ? persistedCanonicalRunState(body) : null;
       const accepted = owner.accept(body, decision);
-      if (changed && accepted) {
-        // The response identifies the replacement; it is not the WS ordering boundary.
-        // Replay only newer contributions, against the page's installed receipts.
-        const boundary = reconnectBoundary.current;
-        previous.replayLiveAfter(boundary?.owner === previous ? boundary.revision : startRevision, owner);
-      }
       if (accepted) {
+        if (changed) previous.replayAfterReplacement(startRevision, owner);
         invalidatedRead.current = null;
-        reconnectBoundary.current = null;
+        owner.finishReconnect();
       }
       // Commit the received owner before cache listeners/ledger callbacks can reenter.
       setMessages(owner.messages);
@@ -648,8 +665,8 @@ export function useNanobotStream(
       if (accepted) messageCache?.set(historyKey, owner.save());
       if (ownRead) {
         publishing = true;
-        if (body) webuiThreadCache.set(historyKey, body);
-        else webuiThreadCache.delete(historyKey);
+        if (body) client.threadCache.set(historyKey, body);
+        else client.threadCache.delete(historyKey);
         publishing = false;
       }
       if (chatId && canonical && (ownRead || !seed)) {
@@ -662,14 +679,14 @@ export function useNanobotStream(
         }
       }
     };
-    const cached = webuiThreadCache.get(historyKey);
+    const cached = client.threadCache.get(historyKey);
     if (cached && transcriptRef.current.paging.version === 0) install(cached, false, true);
     // A restored projection or cached seed already has history. Revalidate it
     // as latest so a safe disjoint window can replace its durable baseline.
     const readOwner = transcriptRef.current;
     const read = readOwner.begin(readOwner.paging.version > 0 ? "latest" : "initial");
     publishHistory();
-    const unsubscribe = webuiThreadCache.subscribe(historyKey, (body) => {
+    const unsubscribe = client.threadCache.subscribe(historyKey, (body) => {
       if (publishing) return;
       superseded = true;
       controller.abort();
@@ -1094,8 +1111,9 @@ export function useNanobotStream(
         setLiveInputs(null);
         flushPendingStreamEvents();
         taintStreamingRows();
-        const owner = transcriptRef.current;
-        reconnectBoundary.current = { owner, revision: owner.liveRevision };
+        transcriptRef.current.markDisconnected();
+      } else if (client.connectionSession) {
+        transcriptRef.current.markConnected(client.connectionSession);
       }
     });
     const unsub = client.onTranscript(chatId, (event) => {
@@ -1154,7 +1172,7 @@ export function useNanobotStream(
   ]);
 
   const send = useCallback(
-    (content: string, images?: SendAttachment[], options?: SendOptions) => {
+    (content: string, images?: SendAttachment[], options?: SendOptions, prepared?: ReturnType<typeof createSendingMessage>) => {
       if (!chatId) return null;
       const hasAttachments = !!images && images.length > 0;
       // Text is optional when files are attached — the agent will still see
@@ -1165,22 +1183,14 @@ export function useNanobotStream(
       const sideChannel = options?.sideChannel === true;
       const finalizeActiveTurn = options?.finalizeActiveTurn === true;
       const continueActiveTurn = options?.continueActiveTurn === true;
-      const outboundContent = options?.quotedContext
-        ? formatQuotedUserMessage(content, options.quotedContext)
-        : content;
+      const outgoing = prepared ?? createSendingMessage(content, images, options);
+      const { turnId, content: outboundContent } = outgoing;
       flushPendingStreamEvents();
       if (finalizeActiveTurn) {
         client.finishRunLocally(chatId);
         setRetryStatus(null);
       }
-      const turnId = crypto.randomUUID();
-      const userMessageId = crypto.randomUUID();
       if (sideChannel) transcriptRef.current.sideChannelTurnIds.add(turnId);
-      const previews = hasAttachments ? images!.map(({ preview }) => (
-        preview.kind === "video" && preview.url?.startsWith("data:")
-          ? { kind: preview.kind, name: preview.name }
-          : preview
-      )) : undefined;
       setMessages((prev) => {
         let projection = { ...transcriptRef.current.projection, messages: prev };
         if ((!sideChannel && !continueActiveTurn) || finalizeActiveTurn) {
@@ -1193,28 +1203,9 @@ export function useNanobotStream(
         }
         const base = finalizeActiveTurn ? finalizeStreamedTurn(prev) : prev;
         sendingTurnIdsRef.current.add(turnId);
-        const next: UIMessage[] = [
-          ...base,
-          {
-            id: userMessageId,
-            inputId: `user:${turnId}`,
-            role: "user" as const,
-            content: outboundContent,
-            turnId,
-            turnPhase: "user",
-            turnSeq: 0,
-            deliveryStatus: "sending" as const,
-            createdAt: Date.now(),
-            ...(previews ? { media: previews } : {}),
-            ...(options?.cliApps?.length ? { cliApps: options.cliApps } : {}),
-            ...(options?.mcpPresets?.length ? { mcpPresets: options.mcpPresets } : {}),
-            ...(options?.sessionMentions?.length
-              ? { sessionMentions: options.sessionMentions }
-              : {}),
-            },
-        ];
+        const next = [...base, outgoing];
         transcriptRef.current.projection = { ...projection, messages: next };
-        transcriptRef.current.registerInput(next[next.length - 1]);
+        transcriptRef.current.registerInput(outgoing);
         return next;
       });
       const wireMedia = hasAttachments ? images!.map((i) => i.media) : undefined;

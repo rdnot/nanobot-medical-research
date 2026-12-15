@@ -39,9 +39,8 @@ from nanobot.agent.tools.web_config import (
 from nanobot.execution.http import RedirectLimitError, open_redirected_get
 from nanobot.security.network import (
     PinnedDNSAsyncTransport,
+    ProxyRoutes,
     UnsafeURLRequestError,
-    httpx_env_proxy_mounts,
-    proxy_allows_remote_dns,
     resolve_url_target,
 )
 
@@ -396,17 +395,11 @@ def _resolve_url_safe(url: str, *, trust_remote_dns: bool = False) -> tuple[bool
 
 def _validate_url_safe(url: str, *, trust_remote_dns: bool = False) -> tuple[bool, str]:
     # FORK: single validation point for execute() and every tier's redirect hop.
-    # ``trust_remote_dns`` comes from ``_proxy_owns_dns`` (a proxy resolves DNS).
+    # ``trust_remote_dns`` = the URL's upstream ``ProxyRoutes`` route owns DNS (a proxy
+    # resolves it); direct routes (incl. NO_PROXY) resolve locally. Private/localhost
+    # literals stay blocked either way.
     ok, error, _ = _resolve_url_safe(url, trust_remote_dns=trust_remote_dns)
     return ok, error
-
-
-def _proxy_owns_dns(url: str, proxy: str | None) -> bool:
-    # FORK: upstream's DNS-trust rule for every fork URL check: the selected shared
-    # proxy, else an environment proxy that applies to this URL, owns final DNS.
-    # Direct routes (incl. NO_PROXY) still resolve locally (PinnedDNSAsyncTransport;
-    # private/localhost targets stay blocked either way).
-    return proxy_allows_remote_dns(url, use_shared_proxy=bool(proxy))
 
 
 def _unsafe_url_request_error(exc: BaseException) -> str | None:
@@ -573,11 +566,15 @@ async def _fetch_curl_cffi(
 
     headers = _fetch_headers(user_agent, impersonating=True)
     logger.debug("curl_cffi fetch: {}", "proxy enabled" if proxy else "direct connection")
+    # FORK: one upstream ``ProxyRoutes`` snapshot decides each hop's route AND its
+    # DNS trust, so the proxy libcurl uses always matches the SSRF check.
+    routes = ProxyRoutes(proxy)
     try:
         async with AsyncSession() as session:  # pyright: ignore[reportUnknownVariableType]
             current_url = url
             for _ in range(MAX_REDIRECTS + 1):
-                is_valid, error_msg, _ips = _resolve_url_safe(current_url, trust_remote_dns=_proxy_owns_dns(current_url, proxy))
+                hop_proxy = routes.proxy_for(current_url)
+                is_valid, error_msg, _ips = _resolve_url_safe(current_url, trust_remote_dns=hop_proxy is not None)
                 if not is_valid:
                     raise RedirectBlockedError(f"Redirect blocked: {error_msg}")
                 r: Any = await session.get(  # pyright: ignore[reportUnknownVariableType,reportUnknownMemberType]
@@ -586,13 +583,15 @@ async def _fetch_curl_cffi(
                     allow_redirects=False,
                     timeout=30,
                     headers=headers or None,
-                    proxy=proxy,
+                    proxy=hop_proxy,
                 )
                 status = cast(int, r.status_code)
                 r_headers = {str(k).lower(): str(v) for k, v in cast(dict[str, Any], dict(r.headers)).items()}
                 if 300 <= status < 400 and r_headers.get("location"):
                     next_url = urljoin(current_url, r_headers["location"])
-                    is_valid, error_msg = _validate_url_safe(next_url, trust_remote_dns=_proxy_owns_dns(next_url, proxy))
+                    is_valid, error_msg = _validate_url_safe(
+                        next_url, trust_remote_dns=routes.proxy_for(next_url) is not None,
+                    )
                     if not is_valid:
                         raise RedirectBlockedError(f"Redirect blocked: {error_msg}")
                     current_url = next_url
@@ -610,20 +609,20 @@ async def _fetch_httpx(url: str, proxy: str | None, user_agent: str) -> _FetchRe
     """Tier 2: httpx through upstream's pinned-DNS transport and ``open_redirected_get``
     (every hop validated, redirect bodies closed unread)."""
     logger.debug("httpx fetch: {}", "proxy enabled" if proxy else "direct connection")
+    routes = ProxyRoutes(proxy)
     try:
         async with (
-            # UPSTREAM routing (mirrors ``WebFetchTool._open_page``): a shared proxy
-            # replaces env proxies but honors NO_PROXY; direct routes always go
-            # through the pinned-DNS transport, so they resolve locally.
+            # UPSTREAM routing (mirrors ``WebFetchTool._open_page``): one ``ProxyRoutes``
+            # snapshot routes every hop (shared proxy replaces env proxies, NO_PROXY
+            # honored); direct routes go through the pinned-DNS transport.
             httpx.AsyncClient(
                 timeout=30.0,
                 headers=_fetch_headers(user_agent, impersonating=False),
-                transport=PinnedDNSAsyncTransport(),
-                mounts=httpx_env_proxy_mounts(shared_proxy=proxy),
+                transport=routes.transport(PinnedDNSAsyncTransport()),
             ) as client,
             open_redirected_get(
                 client, url,
-                check_target=lambda u: _validate_url_safe(u, trust_remote_dns=_proxy_owns_dns(u, proxy)),
+                check_target=lambda u: _validate_url_safe(u, trust_remote_dns=routes.proxy_for(u) is not None),
             ) as (r, _chain),
         ):
             content = await r.aread()
@@ -1413,6 +1412,9 @@ class WebSearchTool(Tool):
             return ToolResult.error(f"Error: unknown search provider '{provider}'")
         return await search(query, n)
 
+    def _search_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=ProxyRoutes(self.proxy).transport())
+
     async def _search_olostep(self, query: str, n: int) -> str:
         try:
             from olostep import (  # pyright: ignore[reportMissingImports, reportMissingTypeStubs]
@@ -1432,21 +1434,18 @@ class WebSearchTool(Tool):
             return await self._search_duckduckgo(query, n)
         try:
             async with async_olostep(api_key=api_key) as client:
-                if self.proxy:
-                    transport = getattr(client, "_transport", None)
-                    http_client = getattr(transport, "_client", None)
-                    if transport is not None and isinstance(http_client, httpx.AsyncClient):
-                        await http_client.aclose()
-                        transport._client = httpx.AsyncClient(  # type: ignore[attr-defined]
-                            proxy=self.proxy,
-                            headers=dict(http_client.headers),
-                            timeout=http_client.timeout,
-                            limits=httpx.Limits(
-                                max_keepalive_connections=100,
-                                max_connections=200,
-                            ),
+                transport = getattr(client, "_transport", None)
+                http_client = getattr(transport, "_client", None)
+                if transport is not None and isinstance(http_client, httpx.AsyncClient):
+                    await http_client.aclose()
+                    transport._client = httpx.AsyncClient(
+                        headers=dict(http_client.headers),
+                        timeout=http_client.timeout,
+                        transport=ProxyRoutes(self.proxy).transport(
+                            limits=httpx.Limits(max_keepalive_connections=100, max_connections=200),
                             http2=True,
-                        )
+                        ),
+                    )
                 result: Any = await client.answers.create(task=query)
 
             sources = cast(list[Any], getattr(result, "sources", None) or [])
@@ -1486,7 +1485,7 @@ class WebSearchTool(Tool):
                 "X-Subscription-Token": api_key,
                 "User-Agent": self.user_agent,
             }
-            async with httpx.AsyncClient(proxy=self.proxy) as client:
+            async with self._search_client() as client:
                 r: httpx.Response | None = None
                 for attempt in range(2):
                     r = await client.get(
@@ -1518,7 +1517,7 @@ class WebSearchTool(Tool):
             return ToolResult.error(f"Error: {e}")
 
     async def _post_search_json(self, url: str, headers: dict[str, str], body: dict[str, Any]) -> Any:
-        async with httpx.AsyncClient(proxy=self.proxy) as client:
+        async with self._search_client() as client:
             response = await client.post(url, headers=headers, json=body, timeout=float(self.config.timeout))
             response.raise_for_status()
         return response.json()
@@ -1574,7 +1573,7 @@ class WebSearchTool(Tool):
         if not is_valid:
             return ToolResult.error(f"Error: invalid SearXNG URL: {error_msg}")
         try:
-            async with httpx.AsyncClient(proxy=self.proxy) as client:
+            async with self._search_client() as client:
                 r = await client.get(
                     endpoint,
                     params={"q": query, "format": "json"},
@@ -1611,7 +1610,7 @@ class WebSearchTool(Tool):
                 "User-Agent": self.user_agent,
             }
             encoded_query = quote(query, safe="")
-            async with httpx.AsyncClient(proxy=self.proxy) as client:
+            async with self._search_client() as client:
                 r = await client.get(
                     f"https://s.jina.ai/{encoded_query}",
                     headers=headers,
@@ -1781,7 +1780,7 @@ class WebSearchTool(Tool):
             "User-Agent": self.user_agent,
         }
         try:
-            async with httpx.AsyncClient(proxy=self.proxy) as client:
+            async with self._search_client() as client:
                 r: httpx.Response | None = None
                 for attempt in range(2):
                     r = await client.post(
@@ -1989,9 +1988,16 @@ class WebSearchTool(Tool):
             from ddgs import DDGS  # pyright: ignore[reportUnknownVariableType]
 
             ddgs_type = cast(Any, DDGS)
-            ddgs = ddgs_type(timeout=self.config.timeout, proxy=self.proxy)
+            routes = ProxyRoutes(self.proxy or os.getenv("DDGS_PROXY"))
+            proxy = routes.proxy_for("https://html.duckduckgo.com/html/")
+            ddgs = ddgs_type(timeout=self.config.timeout, proxy=proxy)
+            if proxy is None and os.getenv("DDGS_PROXY"):
+                # DDGS restores its own environment proxy when given None.
+                ddgs._proxy = None
+            # DDGS auto mode shares one route across unrelated search engines.
+            options = {"backend": "duckduckgo"} if routes.exclusions else {}
             raw = await asyncio.wait_for(
-                asyncio.to_thread(ddgs.text, query, max_results=n),
+                asyncio.to_thread(ddgs.text, query, max_results=n, **options),
                 timeout=self.config.timeout,
             )
             raw_items = cast(list[dict[str, Any]], raw)
@@ -2042,7 +2048,7 @@ class WebSearchTool(Tool):
                 "summary": True,
                 "count": n,
             }
-            async with httpx.AsyncClient(proxy=self.proxy) as client:
+            async with self._search_client() as client:
                 r = await client.post(
                     _BOCHA_SEARCH_API_URL,
                     headers=headers,
@@ -2148,7 +2154,7 @@ class WebFetchTool(Tool):
         url = url.strip(" \t\r\n`\"'")
         extract_mode = kwargs.pop("extractMode", extract_mode)
         max_chars = int(kwargs.pop("maxChars", max_chars) or self.max_chars)
-        is_valid, error_msg = self._check_target(url)
+        is_valid, error_msg = self._check_target(url, ProxyRoutes(self.proxy))
         if not is_valid:
             return ToolResult.error(json.dumps({"error": f"URL validation failed: {error_msg}", "url": url}, ensure_ascii=False))
 
@@ -2361,24 +2367,25 @@ class WebFetchTool(Tool):
             logger.warning("WebFetch error for {} ({})", _redact_url_for_log(url), type(e).__name__)
             return ToolResult.error(json.dumps({"error": str(e), "url": url}, ensure_ascii=False))
 
-    def _check_target(self, url: str) -> tuple[bool, str]:
+    @staticmethod
+    def _check_target(url: str, routes: ProxyRoutes) -> tuple[bool, str]:
         # FORK: route through the fork's single validation point (tests patch it)
-        # with upstream's DNS-trust rule (``_proxy_owns_dns``).
-        return _validate_url_safe(url, trust_remote_dns=_proxy_owns_dns(url, self.proxy))
+        # with upstream's DNS-trust rule (the URL's ``ProxyRoutes`` route owns DNS).
+        return _validate_url_safe(url, trust_remote_dns=routes.proxy_for(url) is not None)
 
     # --- UPSTREAM: Optional Jina Reader support (verified redirect chain only) ---
     @asynccontextmanager
     async def _open_page(
         self, url: str, *, timeout: float,
     ) -> AsyncGenerator[tuple[httpx.Response, tuple[str, ...]]]:
+        routes = ProxyRoutes(self.proxy)
         async with (
             httpx.AsyncClient(
                 timeout=timeout,
                 headers={"User-Agent": self.user_agent},
-                transport=PinnedDNSAsyncTransport(),
-                mounts=httpx_env_proxy_mounts(shared_proxy=self.proxy),
+                transport=routes.transport(PinnedDNSAsyncTransport()),
             ) as client,
-            open_redirected_get(client, url, check_target=self._check_target) as page,
+            open_redirected_get(client, url, check_target=lambda target: self._check_target(target, routes)) as page,
         ):
             yield page
 
@@ -2403,8 +2410,7 @@ class WebFetchTool(Tool):
                 headers["Authorization"] = f"Bearer {jina_key}"
             async with httpx.AsyncClient(
                 timeout=20.0,
-                transport=httpx.AsyncHTTPTransport() if self.proxy else None,
-                mounts=httpx_env_proxy_mounts(shared_proxy=self.proxy) if self.proxy else None,
+                transport=ProxyRoutes(self.proxy).transport(),
             ) as client:
                 r = await client.get(f"https://r.jina.ai/{forwarded_url}", headers=headers)
                 if r.status_code == 429:
