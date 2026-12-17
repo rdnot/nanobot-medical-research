@@ -13,7 +13,7 @@ is marked `# UPSTREAM` where that helps during merges.
 - `scrapling` – `main` plus a stealth-browser fetch tier. Differs in `web.py`,
   `tests/tools/test_web_fetch_scrapling.py`, `pyproject.toml` (`scrapling[fetchers]`), and `Dockerfile`.
 
-## Customizations (verified December 16, 2026 — upstream `f1b84f9d6`, merge main `608d4f3d7`)
+## Customizations (verified December 17, 2026 — upstream `b6b7389fd`, merge main `5f843edee`)
 
 ### `nanobot/agent/tools/web.py`
 - `WebFetchConfig.use_jina_reader` defaults to `False` — upstream moved the class to
@@ -91,7 +91,8 @@ is marked `# UPSTREAM` where that helps during merges.
   `channels/websocket/runtime.py`) tags the summary (`_tools_summary` metadata) with
   `kind: "tools_summary"`, persisted with phase `answer`; `outbound_wire.MessageWirePayload.kind`
   allows the value. WebSocket only; other channels receive a normal message.
-- WebUI: `types.ts` (kind unions), `thread-event-projection.ts` (own assistant bubble, does not
+- WebUI: `lib/types/messages.ts` (`MessageKind`) and `lib/types/events.ts` (`InboundEvent` kind)
+  — upstream split `lib/types.ts` into `lib/types/*.ts` —, `thread-event-projection.ts` (own assistant bubble, does not
   close the active answer), `activity-timeline.ts` (hard boundary like `compaction`, so the
   summary is never merged into the answer) and `components/thread/ThreadMessages.tsx`
   (no `contextBlockKey` — so no Copy/actions menu — and kept out of `classifyMessageBlocks`'
