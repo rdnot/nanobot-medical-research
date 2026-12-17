@@ -74,9 +74,6 @@ from nanobot.webui.transcript_trace import (
     index_trace_projection,
     parse_trace_detail_ref,
 )
-from nanobot.webui.transcript_trace import (
-    tool_trace_lines_from_events as tool_trace_lines_from_events,
-)
 
 WEBUI_TRANSCRIPT_SCHEMA_VERSION = 3
 WEBUI_FORK_MARKER_EVENT = "fork_marker"
@@ -167,7 +164,7 @@ def _media_kind_from_name(name: str) -> str:
 
 
 def webui_transcript_revision(
-    session_key: str, *, history: HistoryReader, variant: Mapping[str, Any] | None = None,
+    *, history: HistoryReader, variant: Mapping[str, Any] | None = None,
 ) -> str | None:
     revision = history.revision
     if revision is None:
@@ -187,10 +184,6 @@ def _coerce_page_limit(limit: int | None) -> int:
     if limit is None:
         return _DEFAULT_TRANSCRIPT_PAGE_LIMIT
     return max(1, min(_MAX_TRANSCRIPT_PAGE_LIMIT, int(limit)))
-
-
-def read_transcript_lines(session_key: str, *, history: HistoryReader) -> list[dict[str, Any]]:
-    return [record_from_fact(fact, session_key) for fact in history.all_facts()]
 
 
 def find_history_input(history: HistoryReader, input_id: str) -> tuple[int, int, HistoryFact] | None:
@@ -227,13 +220,6 @@ def _record_for_append(obj: dict[str, Any]) -> dict[str, Any]:
     record = dict(obj)
     record["created_at_ms"] = _now_ms()
     return record
-
-
-def append_transcript_object(
-    session_key: str, obj: dict[str, Any], *, sessions: SessionManager,
-) -> None:
-    """Offline import/fixture helper; runtime writes through the async recorder."""
-    sessions.append_history(session_key, [fact_from_record(_record_for_append(obj))])
 
 
 def normalize_webui_turn_id(value: Any) -> str:
@@ -959,7 +945,6 @@ def completed_turn_ids(lines: list[dict[str, Any]]) -> list[str]:
 
 
 def build_webui_trace_detail_response(
-    session_key: str,
     detail_ref: str,
     *, history: HistoryReader,
 ) -> dict[str, Any] | None:
@@ -1023,9 +1008,12 @@ def _client_projection_source(record: dict[str, Any]) -> dict[str, Any] | None:
     return projected
 
 
+_AugmentMedia = Callable[[list[str], list[str]], list[dict[str, Any]]]
+
+
 def _augment_projected_message(
     record: dict[str, Any], projected: dict[str, Any], *,
-    augment_media: Callable[[list[str]], list[dict[str, Any]]] | None,
+    augment_media: _AugmentMedia | None,
     augment_text: Callable[[str], str] | None,
     cached: bool = False,
 ) -> None:
@@ -1035,7 +1023,8 @@ def _augment_projected_message(
         paths = [path for path in cast(list[object], raw_media) if isinstance(path, str) and path]
         if paths:
             # When re-signing local paths, do not fall back to stale signed URLs.
-            media = augment_media(paths)
+            saved = _media_from_signed_urls(record.get("media_urls"))
+            media = augment_media(paths, [item["url"] for item in saved])
             if media:
                 projected["media_urls"] = media
             else:
@@ -1048,8 +1037,8 @@ def _augment_projected_message(
 def _client_projection_event(
     record: dict[str, Any],
     *,
-    augment_user_media: Callable[[list[str], list[str]], list[dict[str, Any]]] | None,
-    augment_assistant_media: Callable[[list[str]], list[dict[str, Any]]] | None,
+    augment_user_media: _AugmentMedia | None,
+    augment_assistant_media: _AugmentMedia | None,
     augment_assistant_text: Callable[[str], str] | None,
 ) -> dict[str, Any] | None:
     event = record.get("event")
@@ -1224,8 +1213,8 @@ def _index_trace_projection(lines: list[dict[str, Any]]) -> TraceProjection:
 def _client_projection_events(
     lines: list[dict[str, Any]],
     *,
-    augment_user_media: Callable[[list[str], list[str]], list[dict[str, Any]]] | None,
-    augment_assistant_media: Callable[[list[str]], list[dict[str, Any]]] | None,
+    augment_user_media: _AugmentMedia | None,
+    augment_assistant_media: _AugmentMedia | None,
     augment_assistant_text: Callable[[str], str] | None,
     defer_traces: bool = True,
 ) -> tuple[list[dict[str, Any]], int | None]:
@@ -1268,8 +1257,8 @@ def build_webui_thread_response(
     session_key: str,
     *,
     history: HistoryReader,
-    augment_user_media: Callable[[list[str], list[str]], list[dict[str, Any]]] | None = None,
-    augment_assistant_media: Callable[[list[str]], list[dict[str, Any]]] | None = None,
+    augment_user_media: _AugmentMedia | None = None,
+    augment_assistant_media: _AugmentMedia | None = None,
     augment_assistant_text: Callable[[str], str] | None = None,
     session_messages: list[dict[str, Any]] | None = None,
     session_messages_loader: Callable[[], list[dict[str, Any]] | None] | None = None,
@@ -1278,7 +1267,6 @@ def build_webui_thread_response(
     active_turn_id: str | None = None,
     active_turn_transcript_persistence_failed: bool = False,
     limit: int | None = None,
-    direction: str | None = None,
     before: str | None = None,
     after: str | None = None,
     stats: TranscriptReplayStats | None = None,
@@ -1424,7 +1412,6 @@ def build_webui_thread_response(
     replay_stats.replay_ms += int((time.perf_counter() - replay_started) * 1000)
     payload["projection"] = "events"
     payload["events"] = events
-    page["loaded_event_count"] = len(events)
     if fork_boundary_event_index is not None:
         payload["fork_boundary_event_index"] = fork_boundary_event_index
     payload["page"] = page
@@ -1471,7 +1458,7 @@ def _assistant_signature_identity(signature: tuple[str, ...]) -> str:
 
 def prompt_index_revision(session_key: str, session_version: tuple[str, int] | None = None, *, history: HistoryReader) -> str | None:
     """Validate display inputs without reading canonical history or constructing a view."""
-    return webui_transcript_revision(session_key, history=history, variant={"session_version": session_version})
+    return webui_transcript_revision(history=history, variant={"session_version": session_version})
 
 
 def _prompt_summary(
@@ -1644,23 +1631,6 @@ def _build_prompt_view(
             prompt["cursor"] = encode_page_cursor(ordinal, anchor)
     entries.sort(key=lambda entry: (entry[0], order.get((entry[0], entry[1]["id"]), 0)))
     return _PromptView(tuple(prompt for _, prompt, _ in entries), plan, needs_canonical)
-
-
-def build_prompt_index(
-    session_key: str,
-    *,
-    history: HistoryReader,
-    session_messages_loader: Callable[[], list[dict[str, Any]] | None] | None = None,
-) -> list[PromptSummary]:
-    """Read the display prompt directory; only missing-user turns load canonical history."""
-    view, _ = _prompt_view_snapshot(
-        session_key,
-        history=history,
-        session_turns_loader=lambda: _session_backfill_turns(
-            session_key, (session_messages_loader() if session_messages_loader else None) or [],
-        ),
-    )
-    return list(view.prompts)
 
 
 # Bounded navigation snapshots retain summaries and recovered users, never full
