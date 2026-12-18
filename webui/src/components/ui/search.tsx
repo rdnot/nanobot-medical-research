@@ -2,7 +2,7 @@ import { useEffect, useState, type ComponentPropsWithRef, type RefObject } from 
 import { useTranslation } from "react-i18next";
 import { flushSync } from "react-dom";
 import type { KeyboardEvent, MouseEventHandler } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, m } from "motion/react";
 import { Search, X } from "@/icons";
 import { SearchInput } from "@/components/ui/input";
 import { MOTION_SPRINGS } from "@/components/ui/motion-presets";
@@ -25,7 +25,7 @@ export function IconSearchField({ inputRef, containerClassName, className, place
       {motionAllowed ? (
         <AnimatePresence initial={false}>
           {showClear ? (
-            <motion.button
+            <m.button
               key="clear"
               type="button"
               aria-label={clearName}
@@ -37,7 +37,7 @@ export function IconSearchField({ inputRef, containerClassName, className, place
               className={clearButtonClass}
             >
               <X aria-hidden className="h-3.5 w-3.5" />
-            </motion.button>
+            </m.button>
           ) : null}
         </AnimatePresence>
       ) : showClear ? (
@@ -110,14 +110,14 @@ export function DialogSearchRow({ inputRef, label, onClear, hasResults, placehol
 }) {
   const motionAllowed = useMotionAllowed();
   const hasValue = Boolean(props.value);
-  return <div className="session-search-input flex h-[52px] shrink-0 items-center gap-3 border-b border-border/45 px-4 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/75 dark:border-white/[0.07]">
+  return <div className="session-search-input flex h-[52px] shrink-0 items-center gap-3 rounded-t-[inherit] border-b border-border/45 px-4 dark:border-white/[0.07]">
     <Search aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
     <input {...props} ref={inputRef} aria-label={label} placeholder={placeholder}
-      className="touch-text-input h-full min-w-0 flex-1 bg-transparent text-reading text-foreground placeholder:text-foreground/70 placeholder:opacity-100 dark:placeholder:text-foreground/85 focus:[outline:0] forced-colors:focus-visible:[outline:auto]" />
+      className="touch-text-input h-full min-w-0 flex-1 bg-transparent text-reading text-foreground placeholder:text-foreground/70 placeholder:opacity-100 dark:placeholder:text-foreground/85 focus:[outline:0] forced-colors:focus:[outline:auto]" />
     {motionAllowed ? (
       <AnimatePresence initial={false}>
         {hasValue ? (
-          <motion.span
+          <m.span
             key="clear"
             initial={{ opacity: 0, scale: 0.75 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -126,7 +126,7 @@ export function DialogSearchRow({ inputRef, label, onClear, hasResults, placehol
             className="inline-flex shrink-0"
           >
             <ClearSearch icon tabIndex={hasResults ? -1 : undefined} onClick={onClear} />
-          </motion.span>
+          </m.span>
         ) : null}
       </AnimatePresence>
     ) : hasValue ? (
