@@ -13,7 +13,7 @@ is marked `# UPSTREAM` where that helps during merges.
 - `scrapling` – `main` plus a stealth-browser fetch tier. Differs in `web.py`,
   `tests/tools/test_web_fetch_scrapling.py`, `pyproject.toml` (`scrapling[fetchers]`), and `Dockerfile`.
 
-## Customizations (verified December 18, 2026 — upstream `2684698ff`, merge main `9c485203d`)
+## Customizations (verified December 19, 2026 — upstream `835dfc150`, merge main `75a03dbc6`)
 
 ### `nanobot/agent/tools/web.py`
 - `WebFetchConfig.use_jina_reader` defaults to `False` — upstream moved the class to
@@ -66,15 +66,20 @@ is marked `# UPSTREAM` where that helps during merges.
 ### `nanobot/agent/loop.py`
 - `_ForkProgressHook(AgentProgressHook)`: injects one hidden force-final notice when
   `iteration >= max_tool_iterations - 2` (read from upstream's live `settings_store.current`
-  snapshot each turn); records every tool call in `all_tool_calls_log`.
+  snapshot each turn, `run_ctx.settings` since upstream's Dec 2026 runner split); records every
+  tool call in `all_tool_calls_log`.
   Forwards upstream's `workspace=` (per-tool workspace tracking) to `AgentProgressHook`.
 - `AgentLoop._build_tools_summary()`; summary published in `_prepare_outbound` for
   `TurnKind.USER` turns only, ahead of upstream's structured turn-failure / background /
   user branching (a failed turn still gets its summary). The log travels via `TurnContext.tool_calls_log` →
   `_run_agent_loop(tool_calls_log=...)`.
-- `self.max_tokens = settings.max_tokens` (upstream injects `settings: AgentDefaults`, i.e.
-  `agents.defaults.max_tokens`) is forwarded to `ToolContext.max_output_tokens` for the write/edit
-  size limits.
+- `self.max_tokens = _fork_write_max_tokens(settings, runtime_resolver)` (upstream injects
+  `settings: AgentDefaults`, i.e. `agents.defaults.max_tokens`) is forwarded to
+  `ToolContext.max_output_tokens` (set in upstream's `nanobot/agent/tool_assembly.py`
+  `register_default_tools`) for the write_file size limit. An explicit int is used as-is; upstream's
+  `max_tokens: "auto"` (the default since Dec 19 2026) resolves to the runtime's guaranteed
+  per-request reserve `GenerationSettings.max_tokens` (8192 for default configs — the same limit as
+  before), and an unresolvable runtime leaves WriteFileTool's own 8192 default.
 - `_build_tools_summary` renders `apply_patch` per edit (`path action: old_text|new_text`).
 - `_build_tools_summary` puts search queries, URLs and file paths in inline code (backticks
   inside a value are replaced) so the WebUI never auto-links a URL into a text-less link.
