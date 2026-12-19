@@ -56,7 +56,9 @@ import {
 import { ChannelsSettings } from "@/components/settings/system/ChannelsSettings";
 import { RUNTIME_CONFIG_FIELDS, type RuntimeConfigPage } from "@/components/settings/system/runtime-config-fields";
 import { RuntimeConfigSettings } from "@/components/settings/system/RuntimeConfigSettings";
+import { isManagedDesktopWindow } from "@/lib/runtime";
 import { useClient } from "@/providers/ClientProvider";
+import { ProfileImport } from "@/components/settings/system/ProfileImport";
 import { RuntimeSettings } from "@/components/settings/system/RuntimeSettings";
 import type { SettingsController } from "@/components/settings/useSettingsController";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -338,7 +340,6 @@ export function SettingsPage({
       if (frameId !== null) window.cancelAnimationFrame(frameId);
     };
   }, [searchReveal]);
-  // Credential repair retains the capability draft in this controller rather than discarding it.
   const configureCapabilityProviders = () => selectSectionNow("models");
   const requestExit = useCallback<SettingsExitGuard>((leave, { promptRestart = true } = {}) => {
     const finish = () => {
@@ -655,6 +656,12 @@ export function SettingsPage({
       case "runtime":
         return (
           <div className="settings-stack">
+            {isManagedDesktopWindow() && webuiCapabilities.includes("webui.profile-import.v1") && (
+              <section aria-label={t("profileImport.section")}>
+                <SettingsSectionTitle>{t("profileImport.section")}</SettingsSectionTitle>
+                <ProfileImport onModelsImported={retryLoadSettings} />
+              </section>
+            )}
             {runtimeConfiguration("runtime")}
             <RuntimeSettings
               form={modelState.form}
@@ -815,7 +822,6 @@ export function SettingsPage({
         return renderSettingsSection(section, embedded);
     }
   };
-  // Appearance and Notifications read only browser-local preferences, not the gateway settings snapshot.
   const appsSection = isAppsSection(activeSection);
   const breadcrumbPage = !showSidebar && (appsSection || activeSection === "automations");
   const catalogSearch = activeSection === "skills" ? {

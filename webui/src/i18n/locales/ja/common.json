@@ -1,4 +1,22 @@
 {
+  "profileImport": {
+    "other": "その他のデータソース",
+    "section": "ローカルデータ",
+    "skipped": "既存のチャット {{total}} 件はスキップします",
+    "source": "データの読み込み元",
+    "saved": "インポートが完了しました。",
+    "title": "nanobot のデータをインポート",
+    "summary": "このパソコンからチャット履歴やモデル設定をコピーします。",
+    "chooseSource": "読み込み元を選択",
+    "action": "インポート",
+    "hint": "信頼できる nanobot のデータを選んでください。既存のデータは上書きされません。",
+    "chats": "チャット履歴（{{total}} 件）",
+    "models": "モデル設定と API キー",
+    "browse": "データフォルダを選択",
+    "empty": "インポートできるデータがありません。config.json を含むフォルダを選んでください。",
+    "done": "インポートが完了しました。新しいチャット：{{total}} 件。",
+    "failed": "インポートが完了しませんでした。更新してもう一度お試しください。"
+  },
   "updates": {
     "guide": {
       "entry": "{{method}}で更新",
@@ -577,10 +595,6 @@
           "label": "ウェブアクセス",
           "help": "ウェブ検索とページの読み取りを許可します。\n\nウェブ検索とページ取得を許可します。"
         },
-        "tools_cli_apps_enable": {
-          "label": "CLI アプリ",
-          "help": "CLI アプリのインストール・管理・実行を許可します。\n\nエージェントによる CLI アプリの管理と実行を許可します。"
-        },
         "tools_exec_timeout": {
           "label": "コマンドの実行時間",
           "help": "シェルコマンドの既定の実行時間上限です。\n\n出力や待機によって上限は延長されません。「時間制限なし」を選ぶと実行時間の上限がなくなります。"
@@ -672,78 +686,51 @@
       },
       "groups": {
         "chat": {
-          "title": "WebUI 権限",
-          "help": "本機のサービスへのアクセスとチャットの既定権限を設定します。\n\nローカルサービスへのアクセスとチャットの既定の権限。"
+          "title": "WebUI 権限"
         },
         "identity": {
-          "title": "タイムゾーン",
-          "help": "予約タスクの時間帯を選びます。"
+          "title": "タイムゾーン"
         },
         "memory": {
-          "title": "記憶",
-          "help": "メモリーの自動整理をオン・オフします。"
+          "title": "記憶"
         },
         "execution": {
-          "title": "実行の制限",
-          "help": "ツールの上限と要求の再試行を設定します。"
+          "title": "実行の制限"
         },
         "sessions": {
-          "title": "会話",
-          "help": "複数プラットフォーム間のチャット共有を設定します。"
+          "title": "会話"
         },
         "tools": {
-          "title": "組み込みツール",
-          "help": "エージェントが使えるツールを選びます。"
+          "title": "組み込みツール"
         },
         "shell": {
-          "title": "シェルとサンドボックス",
-          "help": "コマンドの制限時間、環境、アクセスルールを設定します。"
+          "title": "シェルとサンドボックス"
         },
         "proxy": {
-          "title": "共有プロキシ",
-          "help": "プロキシを使う機能の共有アドレスを設定します。"
+          "title": "共有プロキシ"
         },
         "network": {
-          "title": "ウェブ接続",
-          "help": "ウェブリクエストのプロキシ使用と User-Agent を設定します。"
+          "title": "ウェブ接続"
         },
         "safety": {
-          "title": "全体の権限",
-          "help": "ワークスペース制限、ネットワーク例外、リモートインストールを設定します。\n\nワークスペース制限、プライベートネットワーク、リモートインストール。"
+          "title": "全体の権限"
         },
         "cli": {
-          "title": "CLI 制限",
-          "help": "インストール・実行の制限時間と一覧のキャッシュ期間を設定します。\n\nインストール、実行、カタログキャッシュの時間制限。"
+          "title": "CLI 制限"
         },
         "gateway": {
-          "title": "ゲートウェイ",
-          "help": "配置と再起動の方法を設定します。"
+          "title": "ゲートウェイ"
         },
         "storage": {
-          "title": "画像の保存",
-          "help": "生成した画像の保存先を選びます。"
-        },
-        "maintenance": {
-          "title": "メモリー整理",
-          "help": ""
+          "title": "画像の保存"
         },
         "web": {
-          "title": "ウェブアクセス",
-          "help": ""
-        },
-        "applications": {
-          "title": "CLI アプリ",
-          "help": ""
+          "title": "ウェブアクセス"
         }
       },
       "save": "変更を保存",
-      "saving": "保存中",
       "discard": "変更を破棄",
       "saved": "保存しました。",
-      "restart": "nanobot を再起動",
-      "search": "詳細設定を検索",
-      "noResults": "一致する設定はありません",
-      "pending": "未保存の変更",
       "idleCompaction": {
         "label": "未使用時の自動圧縮",
         "help": "未使用時間が上限に達するとコンテキストを自動圧縮し、次回以降のトークン使用量を減らします。",
@@ -752,12 +739,8 @@
         "numberError": "分数を0以上の整数で入力してください。"
       },
       "numberError": "許可された範囲内の有効な数値を入力してください。",
-      "activeModel": "現在のモデルを使用",
       "none": "なし",
       "auto": "自動",
-      "manual": "手動",
-      "standard": "標準",
-      "persistent": "継続",
       "unavailable": "これらの設定を編集するにはゲートウェイを更新してください。",
       "advancedOptions": "詳細オプション",
       "numberMinError": "{{min}} 以上の整数を入力してください。",
@@ -2515,6 +2498,13 @@
       "checkingCurrentTime": "時刻を確認中",
       "checkedCurrentTime": "時刻を確認済み",
       "checkCurrentTimeFailed": "時刻の確認失敗",
+      "waitingTime": "待機中",
+      "waitedTime": "待機",
+      "waitTimeFailed": "待機失敗",
+      "waitRemaining": "残り {{duration}}",
+      "waitInterrupted": "待機中断",
+      "waitInterruptedDetail": "{{target}} のうち {{actual}} 待機 新しいメッセージで中断",
+      "waitInterruptibleHint": "メッセージを送信すると早めに再開します",
       "runningCommand": "実行中",
       "ranCommand": "コマンド",
       "commandFailed": "コマンド失敗",
@@ -2582,7 +2572,6 @@
     "cliActivityRanOne": "{{name}}",
     "cliActivityFailedOne": "{{name}} 失敗",
     "automationSourceFallback": "自動化",
-    "automationTriggered": "自動実行",
     "activityLive": {
       "thinking": "思考中",
       "reading": "読み込み中",
@@ -2596,6 +2585,7 @@
       "cli": "{{name}} を実行中",
       "parallel": "並列実行中",
       "image": "画像生成中",
+      "waiting": "待機中",
       "working": "処理中"
     },
     "activityStopped": "停止",

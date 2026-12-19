@@ -38,8 +38,6 @@ def _no_curl_cffi_tier(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class _RecordingJinaClient:
-    """Fake httpx.AsyncClient that records every requested URL."""
-
     requested: list[str] = []
 
     def __init__(self, *args, **kwargs):

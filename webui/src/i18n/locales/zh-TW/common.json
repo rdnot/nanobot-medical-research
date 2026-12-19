@@ -1,4 +1,22 @@
 {
+  "profileImport": {
+    "other": "其他來源",
+    "section": "本機資料",
+    "skipped": "已有 {{total}} 個對話，將略過",
+    "source": "資料來源",
+    "saved": "匯入完成。",
+    "title": "匯入 nanobot 資料",
+    "summary": "從這台電腦複製對話紀錄或模型設定。",
+    "chooseSource": "選擇來源",
+    "action": "匯入",
+    "hint": "請選擇可信任的 nanobot 資料來源。保留原始資料，不覆寫現有內容。",
+    "chats": "歷史對話（{{total}}）",
+    "models": "模型設定及 API 金鑰",
+    "browse": "選取資料夾",
+    "empty": "找不到可匯入的資料。請選取包含 config.json 的資料夾。",
+    "done": "匯入完成，新增 {{total}} 個對話。",
+    "failed": "匯入未完成，請重新整理後再試。"
+  },
   "updates": {
     "guide": {
       "entry": "透過{{method}}更新",
@@ -577,10 +595,6 @@
           "label": "網頁訪問",
           "help": "允許搜尋網頁和讀取網頁內容"
         },
-        "tools_cli_apps_enable": {
-          "label": "CLI 應用",
-          "help": "允許安裝、管理和執行 CLI 應用"
-        },
         "tools_exec_timeout": {
           "label": "執行上限",
           "help": "Shell 命令的預設執行上限\n\n命令輸出或繼續等待都不會延長此上限。選擇「不限時」可取消執行時限。"
@@ -672,78 +686,51 @@
       },
       "groups": {
         "chat": {
-          "title": "WebUI 許可權",
-          "help": "設定對話的本機服務訪問和預設許可權\n\nWebUI 會話的本地服務訪問和預設許可權。"
+          "title": "WebUI 許可權"
         },
         "identity": {
-          "title": "時區",
-          "help": "選擇計劃任務使用的時區"
+          "title": "時區"
         },
         "memory": {
-          "title": "記憶",
-          "help": "開啟或關閉自動記憶整理"
+          "title": "記憶"
         },
         "execution": {
-          "title": "執行限制",
-          "help": "設定工具上限和請求重試方式"
+          "title": "執行限制"
         },
         "sessions": {
-          "title": "對話",
-          "help": "設定跨平臺對話共享"
+          "title": "對話"
         },
         "tools": {
-          "title": "內建工具",
-          "help": "選擇智慧體可以使用的工具"
+          "title": "內建工具"
         },
         "shell": {
-          "title": "Shell 與沙箱",
-          "help": "設定命令超時、環境和訪問規則"
+          "title": "Shell 與沙箱"
         },
         "proxy": {
-          "title": "共用代理",
-          "help": "為使用代理的功能設定共用位址。"
+          "title": "共用代理"
         },
         "network": {
-          "title": "網頁連線",
-          "help": "設定網頁請求的代理開關與 User-Agent。"
+          "title": "網頁連線"
         },
         "safety": {
-          "title": "全域性許可權",
-          "help": "設定目錄限制、網路例外和遠端安裝\n\n設定工作區訪問限制、網路訪問例外和遠端安裝許可權。"
+          "title": "全域性許可權"
         },
         "cli": {
-          "title": "CLI 限制",
-          "help": "設定安裝、執行超時和列表快取\n\n設定安裝和執行超時，以及應用列表的快取時長。"
+          "title": "CLI 限制"
         },
         "gateway": {
-          "title": "閘道器",
-          "help": "設定部署和重啟方式"
+          "title": "閘道器"
         },
         "storage": {
-          "title": "圖片儲存",
-          "help": "選擇生成圖片的儲存位置"
-        },
-        "maintenance": {
-          "title": "記憶整理",
-          "help": ""
+          "title": "圖片儲存"
         },
         "web": {
-          "title": "網路存取",
-          "help": ""
-        },
-        "applications": {
-          "title": "CLI 應用",
-          "help": ""
+          "title": "網路存取"
         }
       },
       "save": "儲存變更",
-      "saving": "儲存中",
       "discard": "捨棄變更",
       "saved": "已儲存。",
-      "restart": "重新啟動 nanobot",
-      "search": "搜尋進階設定",
-      "noResults": "找不到相符設定",
-      "pending": "尚未儲存的變更",
       "idleCompaction": {
         "label": "閒置自動壓縮",
         "help": "閒置逾時後壓縮上下文，減少後續用量。",
@@ -752,12 +739,8 @@
         "numberError": "請輸入非負整數分鐘數。"
       },
       "numberError": "請輸入允許範圍內的有效數字。",
-      "activeModel": "使用目前模型",
       "none": "無",
       "auto": "自動",
-      "manual": "手動",
-      "standard": "標準",
-      "persistent": "持續",
       "unavailable": "更新閘道後可編輯這些設定。",
       "advancedOptions": "進階選項",
       "numberMinError": "請輸入不小於 {{min}} 的整數。",
@@ -2508,9 +2491,16 @@
       "working": "執行中",
       "completedStep": "完成",
       "stepFailed": "執行失敗",
-      "checkingCurrentTime": "取得時間",
-      "checkedCurrentTime": "取得時間",
-      "checkCurrentTimeFailed": "取得時間失敗",
+      "checkingCurrentTime": "查看時間",
+      "checkedCurrentTime": "查看時間",
+      "checkCurrentTimeFailed": "查看時間失敗",
+      "waitingTime": "等待",
+      "waitedTime": "等待",
+      "waitTimeFailed": "等待失敗",
+      "waitRemaining": "剩餘 {{duration}}",
+      "waitInterrupted": "等待中斷",
+      "waitInterruptedDetail": "已等待 {{actual}} / {{target}} 收到新訊息中斷",
+      "waitInterruptibleHint": "傳送新訊息可提前繼續",
       "runningCommand": "執行命令",
       "ranCommand": "命令",
       "commandFailed": "執行失敗",
@@ -2578,7 +2568,6 @@
     "retrying": "重試中",
     "retryExhausted": "本輪已中止",
     "automationSourceFallback": "自動化",
-    "automationTriggered": "已自動觸發",
     "addQuote": "加入引用，繼續閱讀",
     "quoteCount": "已引用 {{count}} 處",
     "quoteUnavailable": "暫時找不到原文",
@@ -2596,6 +2585,7 @@
       "cli": "執行 {{name}}",
       "parallel": "平行執行",
       "image": "產生圖片",
+      "waiting": "等待中",
       "working": "執行中"
     },
     "activityStopped": "已停止",

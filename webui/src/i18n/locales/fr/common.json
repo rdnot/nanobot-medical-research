@@ -1,4 +1,22 @@
 {
+  "profileImport": {
+    "other": "Autres sources",
+    "section": "Données locales",
+    "skipped": "Déjà présents : {{total}}",
+    "source": "Source des données",
+    "saved": "Import terminé.",
+    "title": "Importer des données nanobot",
+    "summary": "Copiez les discussions ou les réglages des modèles de cet ordinateur.",
+    "chooseSource": "Choisir la source",
+    "action": "Importer",
+    "hint": "Choisissez un profil nanobot de confiance. Les données existantes seront conservées.",
+    "chats": "Conversations : {{total}}",
+    "models": "Paramètres des modèles et clés API",
+    "browse": "Choisir un dossier",
+    "empty": "Aucune donnée à importer. Choisissez le dossier contenant config.json.",
+    "done": "Import terminé. Nouvelles conversations : {{total}}.",
+    "failed": "Import incomplet. Actualisez la liste et réessayez."
+  },
   "updates": {
     "guide": {
       "entry": "Mettre à jour via {{method}}",
@@ -577,10 +595,6 @@
           "label": "Accès web",
           "help": "Autorisez la recherche et la lecture de pages web.\n\nAutorise la recherche et la récupération de pages web."
         },
-        "tools_cli_apps_enable": {
-          "label": "Applications CLI",
-          "help": "Autorisez l’installation, la gestion et l’exécution d’applications CLI.\n\nAutorise l’agent à gérer et à exécuter ces applications."
-        },
         "tools_exec_timeout": {
           "label": "Durée des commandes",
           "help": "Durée maximale par défaut des commandes shell.\n\nNi la sortie des commandes ni l’attente ne prolongent cette limite. Choisissez Sans limite de temps pour supprimer la limite de durée."
@@ -672,78 +686,51 @@
       },
       "groups": {
         "chat": {
-          "title": "Permissions WebUI",
-          "help": "Réglez l’accès aux services locaux et les permissions de discussion par défaut.\n\nAccès aux services locaux et autorisations par défaut des conversations WebUI."
+          "title": "Permissions WebUI"
         },
         "identity": {
-          "title": "Fuseau horaire",
-          "help": "Choisissez le fuseau des tâches planifiées."
+          "title": "Fuseau horaire"
         },
         "memory": {
-          "title": "Mémoire",
-          "help": "Activez ou désactivez l’organisation automatique de la mémoire."
+          "title": "Mémoire"
         },
         "execution": {
-          "title": "Limites d’exécution",
-          "help": "Réglez les limites d’outils et les nouvelles tentatives."
+          "title": "Limites d’exécution"
         },
         "sessions": {
-          "title": "Conversations",
-          "help": "Configurez les discussions partagées entre plateformes."
+          "title": "Conversations"
         },
         "tools": {
-          "title": "Outils intégrés",
-          "help": "Choisissez les outils accessibles à l’agent."
+          "title": "Outils intégrés"
         },
         "shell": {
-          "title": "Shell et bac à sable",
-          "help": "Réglez les délais, l’environnement et les règles d’accès des commandes."
+          "title": "Shell et bac à sable"
         },
         "proxy": {
-          "title": "Proxy partagé",
-          "help": "Définissez une adresse pour les fonctions utilisant un proxy."
+          "title": "Proxy partagé"
         },
         "network": {
-          "title": "Connexions web",
-          "help": "Réglez l’utilisation du proxy et le User-Agent des requêtes web."
+          "title": "Connexions web"
         },
         "safety": {
-          "title": "Permissions globales",
-          "help": "Réglez les limites de l’espace, les exceptions réseau et les installations distantes.\n\nRestrictions de l’espace de travail, réseaux privés et installations à distance."
+          "title": "Permissions globales"
         },
         "cli": {
-          "title": "Limites CLI",
-          "help": "Réglez les délais d’installation et d’exécution, et la durée du cache.\n\nDélais d’installation, d’exécution et de cache du catalogue."
+          "title": "Limites CLI"
         },
         "gateway": {
-          "title": "Passerelle",
-          "help": "Réglez le déploiement et le redémarrage."
+          "title": "Passerelle"
         },
         "storage": {
-          "title": "Stockage des images",
-          "help": "Choisissez où enregistrer les images générées."
-        },
-        "maintenance": {
-          "title": "Organisation de la mémoire",
-          "help": ""
+          "title": "Stockage des images"
         },
         "web": {
-          "title": "Accès web",
-          "help": ""
-        },
-        "applications": {
-          "title": "Applications CLI",
-          "help": ""
+          "title": "Accès web"
         }
       },
       "save": "Enregistrer les modifications",
-      "saving": "Enregistrement",
       "discard": "Annuler les modifications",
       "saved": "Enregistré.",
-      "restart": "Redémarrer nanobot",
-      "search": "Rechercher un paramètre avancé",
-      "noResults": "Aucun paramètre correspondant",
-      "pending": "Modifications non enregistrées",
       "idleCompaction": {
         "label": "Compression automatique après inactivité",
         "help": "Compresse automatiquement le contexte après le délai d’inactivité pour réduire l’utilisation de tokens dans les requêtes suivantes.",
@@ -752,12 +739,8 @@
         "numberError": "Saisissez un nombre entier de minutes supérieur ou égal à zéro."
       },
       "numberError": "Saisissez un nombre valide dans la plage autorisée.",
-      "activeModel": "Utiliser le modèle actif",
       "none": "Aucun",
       "auto": "Automatique",
-      "manual": "Manuel",
-      "standard": "Standard",
-      "persistent": "Continu",
       "unavailable": "Mettez à jour la passerelle pour modifier ces paramètres.",
       "advancedOptions": "Options avancées",
       "numberMinError": "Saisissez un nombre entier supérieur ou égal à {{min}}.",
@@ -2515,6 +2498,13 @@
       "checkingCurrentTime": "Vérification de l’heure",
       "checkedCurrentTime": "Heure vérifiée",
       "checkCurrentTimeFailed": "Échec vérification heure",
+      "waitingTime": "En attente",
+      "waitedTime": "Attendu",
+      "waitTimeFailed": "Échec de l’attente",
+      "waitRemaining": "{{duration}} restantes",
+      "waitInterrupted": "Attente interrompue",
+      "waitInterruptedDetail": "Attendu {{actual}} sur {{target}}, interrompu par un nouveau message",
+      "waitInterruptibleHint": "Envoyez un message pour reprendre plus tôt",
       "runningCommand": "Exécution",
       "ranCommand": "Commande",
       "commandFailed": "Échec commande",
@@ -2582,7 +2572,6 @@
     "cliActivityRanOne": "{{name}}",
     "cliActivityFailedOne": "{{name}} a échoué",
     "automationSourceFallback": "Automatisation",
-    "automationTriggered": "Déclenché automatiquement",
     "activityLive": {
       "thinking": "Réflexion",
       "reading": "Lecture",
@@ -2596,6 +2585,7 @@
       "cli": "Exécution de {{name}}",
       "parallel": "Exécution parallèle",
       "image": "Génération d’image",
+      "waiting": "En attente",
       "working": "En cours"
     },
     "activityStopped": "Arrêté",

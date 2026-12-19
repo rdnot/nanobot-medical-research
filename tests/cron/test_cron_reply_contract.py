@@ -222,7 +222,7 @@ async def test_saved_cron_separates_source_chat_from_explicit_recipient(tmp_path
             # FORK: skip the tools-summary bubble published after a turn that used tools.
             if message.event is None and message.content and not message.metadata.get("_tools_summary"):
                 if f"{message.channel}:{message.chat_id}" == child["session_key"]:
-                    assert message.delivery is None  # only the private child transcript
+                    assert message.delivery is None
                     continue
                 messages.append(message)
         expected = [(origin, chat_id)]
@@ -286,7 +286,6 @@ async def test_background_cron_only_reports_actionable_owned_results(tmp_path, c
     provider.chat_stream_with_retry = reply
     agent = make_agent_loop(bus=bus, provider=provider, workspace=workspace, model="test-model",
                             session_manager=sessions, tools_config=Config().tools, cron_service=cron)
-    # A scheduled result isn't a tool return. Its tail must reach both history and the report.
     if case == "queued":
         agent.subagents.settings_store.update(max_tool_result_chars=10)
     before = (await sessions.state.read_replay(parent)).messages
@@ -387,7 +386,6 @@ async def test_results_share_a_parent_reply_only_for_the_same_destination(tmp_pa
 
         async with asyncio.timeout(5):
             if mid_reply:
-                # Two results arrive while the parent is reporting the first city.
                 assert await run_cron_job(cron, schedule("Tokyo", 42 if same_topic else 41).id)
                 await agent._dispatch_inbound(await bus.consume_inbound())
                 await first_report.wait()
@@ -467,7 +465,7 @@ async def test_joined_result_blocks_scheduling_only_in_the_receiving_turn(tmp_pa
 
     try:
         with request_context(ctx):
-            assert await inject() is None  # Another topic stays in the queue.
+            assert await inject() is None
             notice.metadata["message_thread_id"] = 1
             assert await inject() is not None
             assert DELIVERY_RUN_META not in ctx.metadata
