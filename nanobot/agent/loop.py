@@ -304,10 +304,11 @@ def _fork_write_max_tokens(settings: AgentDefaults, runtime_resolver: ModelRunti
     if isinstance(settings.max_tokens, int):
         return settings.max_tokens
     try:
-        reserve = runtime_resolver.current().generation.max_tokens
+        # getattr keeps the type open: test runtimes may carry mocked generation settings.
+        reserve = getattr(runtime_resolver.current().generation, "max_tokens", None)
     except Exception:
         return None
-    return reserve if isinstance(reserve, int) and not isinstance(reserve, bool) and reserve > 0 else None
+    return reserve if isinstance(reserve, int) and reserve > 0 else None
 
 
 class AgentLoop:

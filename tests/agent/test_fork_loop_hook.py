@@ -131,10 +131,11 @@ def test_build_tools_summary_empty():
     assert AgentLoop._build_tools_summary([]) == ""
 
 
-def _turn_context(kind: TurnKind, log: list[dict]) -> TurnContext:
+def _turn_context(kind: TurnKind, log: list[dict], *, silent_route: bool = False) -> TurnContext:
     msg = InboundMessage(channel="telegram", sender_id="u1", chat_id="c1", content="hi")
     delivery = MagicMock()
     delivery.background_response.return_value = None
+    delivery.is_silent_route = silent_route  # upstream: subagent routes deliver nothing
     ctx = TurnContext(
         msg=msg, session_key="k", turn_id="t", runtime=None, kind=kind, delivery=delivery,
         session=Session(key="k"),  # upstream made TurnContext.session required
@@ -156,6 +157,10 @@ async def test_prepare_outbound_publishes_summary_for_user_turns_only():
     publish.assert_not_awaited()
 
     await loop._prepare_outbound(_turn_context(TurnKind.USER, []))
+    publish.assert_not_awaited()
+
+    # Silent (subagent) routes deliver nothing, the fork summary included.
+    await loop._prepare_outbound(_turn_context(TurnKind.USER, log, silent_route=True))
     publish.assert_not_awaited()
 
     await loop._prepare_outbound(_turn_context(TurnKind.USER, log))
