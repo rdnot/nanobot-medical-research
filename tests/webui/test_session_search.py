@@ -50,6 +50,66 @@ async def search_api(tmp_path, monkeypatch):
         await manager.state.aclose()
 
 
+@pytest.mark.parametrize('channel', [False, True])
+async def test_current_chat_pages_visible_messages_without_changing_global_search(search_api, channel):
+    manager, post = search_api
+    key = 'telegram:room' if channel else 'websocket:room'
+    chat = channel_session_chat_id(key) if channel else 'room'
+    texts = [f'needle {i}' for i in range(135)]
+    if channel:
+        session = manager.get_or_create(key)
+        for i, text in enumerate(texts):
+            session.add_message('assistant' if i % 2 else 'user', text)
+        manager.save(session)
+    else:
+        append_session_history(manager, key, [fact_from_record({
+            'event': 'message' if i % 2 else 'user', 'text': text,
+        }) for i, text in enumerate(texts)])
+    append_session_history(manager, 'websocket:other', [fact_from_record({'event': 'user', 'text': 'needle foreign'})])
+    latest, = (await post('needle', [chat]))[1]['matches']
+    status, page = await post('NEEDLE', [chat], mode='messages')
+    assert status == 200 and 1 < len(page['matches']) <= 100
+    assert page['matches'][0]['messageId'] == latest['messageId']
+    hits = list(page['matches'])
+    cursor = page['messageCursor']
+    for wrong in [dict(mode='messages', messageCursor='invalid'), dict(messageCursor=cursor), dict(channelCursor=cursor)]:
+        assert (await post('needle', [chat], **wrong))[0] == 400
+    assert (await post('needle', [chat, 'other'], mode='messages'))[0] == 400
+    assert (await post('needle', ['other'], mode='messages', messageCursor=cursor))[0] == 400
+    assert (await post('other', [chat], mode='messages', messageCursor=cursor))[0] == 400
+    for _ in range(4):
+        if 'messageCursor' not in page:
+            break
+        status, page = await post('needle', [chat], mode='messages', messageCursor=page['messageCursor'])
+        assert status == 200
+        hits.extend(page['matches'])
+    assert 'messageCursor' not in page
+    assert [hit['preview'] for hit in hits] == texts[::-1]
+    assert len({hit['messageId'] for hit in hits}) == len(texts)
+    assert all(hit['chatId'] == chat and hit['cursor'] and hit['generation'] for hit in hits)
+    assert (await post('needle', [chat]))[1]['matches'] == [latest]
+
+
+async def test_message_search_reuses_global_cache_and_does_not_mix_revisions(search_api, monkeypatch):
+    manager, post = search_api
+    key = 'websocket:current'
+    append_session_history(manager, key, [fact_from_record(row) for row in [
+        {'event': 'user', 'text': 'first target'}, {'event': 'message', 'text': 'reply target'},
+        {'event': 'message', 'text': 'hidden target', 'kind': 'tool_hint'},
+        {'event': 'user', 'text': 'latest question'},
+    ]])
+    monkeypatch.setattr('nanobot.webui.session_search._PAGE_ROWS', 1)
+    monkeypatch.setattr('nanobot.webui.session_search._CHANNEL_SLICE_SECONDS', 0)
+    assert (await post('target', ['current']))[1]['matches'][0]['preview'] == 'reply target'
+    with monkeypatch.context() as patch:
+        patch.setattr(HistoryReader, 'message_bodies', lambda *a: pytest.fail('reread a cached page'))
+        hit = (await post('target', ['current'], mode='messages'))[1]
+        assert [m['preview'] for m in hit['matches']] == ['reply target']
+    await manager.state.append_history(key, [fact_from_record({'event': 'user', 'text': 'new target'})], expected_generation=None)
+    assert (await post('target', ['current'], mode='messages', messageCursor=hit['messageCursor']))[0] == 400
+    assert (await post('target', ['current'], mode='messages'))[1]['matches'][0]['preview'] == 'new target'
+
+
 async def test_cold_visible_body_and_fragment_locator(search_api, monkeypatch):
     manager, post = search_api
     key = 'websocket:cold'
@@ -295,7 +355,6 @@ async def test_recovered_turn_does_not_return_a_withdrawn_answer(search_api, mon
     assert (await post('canonical replacement', ['recovered'])) == (200, {'matches': []})
     assert (await post('unique question', ['recovered']))[1]['matches'][0]['preview'] == 'unique question'
 
-    # With no canonical history replay must retain the partial display answer.
     match, = (await post('needle', ['display-only']))[1]['matches']
     assert match['preview'] == 'withdrawn needle'
 
@@ -350,7 +409,7 @@ async def test_search_order_result_bound_and_early_exit(search_api, monkeypatch)
     assert all('NEEDLE' in match['preview'] and len(match['preview']) <= 162 for match in data['matches'])
     phrase = 'NEEDLE' + 'z' * 194
     match, = (await post(phrase, ids[:1]))[1]['matches']
-    assert phrase in match['preview']  # The dialog must be able to highlight the whole search term.
+    assert phrase in match['preview']
 
 
 async def test_invalidate_on_append_reset_and_delete(search_api):
@@ -379,7 +438,7 @@ async def test_stop_worker_before_releasing_admission(search_api, monkeypatch, s
     transport = Mock()
     transport.is_closing.return_value = False
 
-    def find(self, query, stopped, histories, *, resume):
+    def find(self, query, stopped, histories, *, resume, messages):
         started.set()
         assert stopped.wait(3), 'orphaned search worker'
         drained.set()
@@ -441,7 +500,6 @@ async def test_refining_search_does_not_reread_evicted_newer_pages(search_api, m
 
     monkeypatch.setattr(HistoryReader, 'message_bodies', record)
     assert (await post('目标完整', ids))[1]['matches'][0]['preview'] == '目标完整'
-    assert len(reads) <= 2  # The two newer, unrelated pages need not be decoded again.
+    assert len(reads) <= 2
     assert not (await post('目标完整无', ids))[1]['matches']
-    # The suffix-only scan above is not a complete trigram filter for this chat.
     assert (await post('different', ids))[1]['matches'][0]['preview'] == 'different at the top'

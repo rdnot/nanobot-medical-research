@@ -1,5 +1,5 @@
 import { type KeyboardEvent, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { DialogSearchRow, SearchMark, SearchSummary, useSettledSearch } from "@/components/ui/search";
+import { DialogSearchRow, SearchMark, SearchSummary } from "@/components/ui/search";
 import { useTranslation } from "react-i18next";
 import { channelPlatformLabel } from "@/channel-plugins/metadata";
 
@@ -17,7 +17,7 @@ import {
 import { deriveTitle, visibleSessionPreview } from "@/lib/format";
 import { findLoadedMessage } from "@/lib/loaded-message-search";
 import { HISTORY_SEARCH_LIMIT, type SearchMessageTarget } from "@/lib/api";
-import { useHistorySearch } from "@/hooks/useHistorySearch";
+import { useHistorySearch, useHistorySearchInput } from "@/hooks/useHistorySearch";
 import { PersistentToast, ToastViewport } from "@/components/ui/toast";
 import {
   formatCompactRelativeTime,
@@ -190,14 +190,13 @@ export function SessionSearchDialog({
     open && messageCache ? messageCache.subscribe : noSubscription,
     messageCache?.getRevision ?? noRevision,
   );
-  const normalizedQuery = query.trim().toLowerCase();
-  const search = useSettledSearch(normalizedQuery, 120);
-  const searchQuery = search.query;
+  const search = useHistorySearchInput(query);
+  const { normalizedQuery, query: searchQuery } = search;
   const parsed = useMemo(() => parseSessionSearchQuery(searchQuery), [searchQuery]);
   const effectiveStatus = !parsed.explicitStatus && includeArchived ? "all" : parsed.status;
   const highlightTerms = parsed.terms;
   const searchRevision = useDeferredValue(messageRevision);
-  const searchPending = search.pending || searchQuery !== normalizedQuery || searchRevision !== messageRevision;
+  const searchPending = search.pending || searchRevision !== messageRevision;
 
   const archivedSet = useMemo(() => new Set(archivedKeys), [archivedKeys]);
   const runningSet = useMemo(() => new Set(runningChatIds), [runningChatIds]);
@@ -286,9 +285,10 @@ export function SessionSearchDialog({
   const history = useHistorySearch(open && !search.pending ? getToken : undefined, parsed.textQuery, chatIds);
 
   const sessionResults = useMemo<SessionSearchResult[]>(() => {
+    const matches = new Map(history.matches?.map(hit => [hit.chatId, hit]));
     const results: SessionSearchResult[] = [];
     for (const { entry, rank } of candidates) {
-      const hit: ({ preview: string } & SearchMessageTarget) | undefined = rank === 3 ? history.matches?.get(entry.session.chatId) ?? (
+      const hit: ({ preview: string } & SearchMessageTarget) | undefined = rank === 3 ? matches.get(entry.session.chatId) ?? (
         entry.session.kind !== "channel" && messageCache
           ? findLoadedMessage(messageCache.readLoadedMessages(entry.session.key), parsed.textQuery) : undefined) : undefined;
       if (rank === 3 && !hit && (history.pending || !parsed.terms.every(term => entry.summaryText.includes(term)))) continue;
@@ -314,7 +314,6 @@ export function SessionSearchDialog({
     searchRevision,
   ]);
 
-  // Cold matches may be inserted ahead of the row the user already chose.
   const highlightedIndex = highlightedKey === null ? 0 : sessionResults.findIndex(row => row.session.key === highlightedKey);
   const itemCount = sessionResults.length;
   const rowHeight = 62;
@@ -356,7 +355,7 @@ export function SessionSearchDialog({
 
   const handleSelect = ({ session, target }: SessionSearchResult) => {
     if (searchPending) return;
-    returnFocus.current = null; // Navigation owns focus after a selection.
+    returnFocus.current = null;
     onOpenChange(false);
     if (target) onSelect(session.key, target);
     else onSelect(session.key);
@@ -375,7 +374,6 @@ export function SessionSearchDialog({
       const focusedRow = itemRefs.current.indexOf(event.target as HTMLButtonElement);
       const index = focusedRow >= 0 ? focusedRow : highlightedIndex;
       const step = event.key === "ArrowDown" ? 1 : -1;
-      // Once navigating by arrow, keep Enter and typing with the search field.
       inputRef.current?.focus({ preventScroll: true });
       if (itemCount) {
         const next = index < 0 ? (step > 0 ? 0 : itemCount - 1) : (index + step + itemCount) % itemCount;
@@ -433,7 +431,6 @@ export function SessionSearchDialog({
           {placeholderText}
         </DialogDescription>
 
-        {/* Search Input */}
         <DialogSearchRow label={t("sidebar.searchAria")} inputRef={inputRef} placeholder={placeholderText} maxLength={256}
           value={query} onChange={event => setQuery(event.target.value)} {...search.inputProps}
           hasResults={itemCount > 0} onClear={event => clearSearch(event.detail === 0 || !isCoarsePointer())} />
@@ -450,7 +447,6 @@ export function SessionSearchDialog({
           )}
         </ToastViewport>
 
-        {/* Virtualized Results */}
         <div
           ref={scrollRef}
           onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
@@ -568,7 +564,7 @@ export function SessionSearchDialog({
             )}
           </section>
         </div>
-        {history.matches?.size === HISTORY_SEARCH_LIMIT && (
+        {history.matches?.length === HISTORY_SEARCH_LIMIT && (
           <p className="px-4 pb-2 text-caption text-muted-foreground">{t("sidebar.searchLimit", { count: HISTORY_SEARCH_LIMIT })}</p>
         )}
       </DialogContent>

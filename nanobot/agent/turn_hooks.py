@@ -18,8 +18,6 @@ from nanobot.events import NO_EVENTS, EventSink
 
 @dataclass(slots=True)
 class AgentTurnHookSpec:
-    """Inputs needed to build the hook chain for one agent turn."""
-
     events: EventSink = NO_EVENTS
     streaming: bool = False
     channel: str = "cli"
@@ -43,7 +41,6 @@ class AgentTurnHookSpec:
 
 
 def build_agent_turn_hook(spec: AgentTurnHookSpec) -> AgentHook:
-    """Build the hook chain used by ``AgentRunner`` for one turn."""
     log_content = spec.log_content and not spec.ephemeral
     # FORK: use pre-built progress hook (subclass) when provided.
     if spec.progress_hook is not None:

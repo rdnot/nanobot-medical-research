@@ -4,6 +4,8 @@ import { installedMcpPresetsFromPayload } from "@/lib/mcp-preset-events";
 import { SkillsCatalogSettings } from "@/components/settings/SkillsCatalogSettings";
 import { ClientProvider } from "@/providers/ClientProvider";
 import type { McpPresetInfo } from "@/lib/types";
+import { NanobotClient } from "@/lib/nanobot-client";
+import { runAutomationAction } from "@/lib/api";
 import { __clearLogoFallbackCacheForTests } from "@/hooks/useLogoFallback";
 import { requestMutationMock, jsonResponse, settingsPayload, renderSettingsView, selectToolType, showOnlyReadyTools, installSettingsViewTestHooks } from "@/tests/settings-test-utils";
 
@@ -149,7 +151,6 @@ describe("Settings system domains", () => {
     expect(screen.getAllByText("Could not export diagnostics.")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
-    // NAN-890: Exported diagnostics path is announced via visible Toast with a Copy path action (not hidden in a closed tooltip).
     expect(await screen.findByRole("status")).toHaveTextContent("Diagnostics exported to /diagnostics/report.zip.");
     const copyPathButton = screen.getByRole("button", { name: "Copy path" });
     expect(copyPathButton).toBeVisible();
@@ -176,7 +177,6 @@ describe("Settings system domains", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("These actions are only available in the desktop app.");
     resetScenario();
 
-    // Channel feature failure must not bleed into RuntimeSettings Observability (Langfuse), while Langfuse failure emits an alert Toast.
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/settings") return jsonResponse(settingsPayload());
@@ -209,12 +209,10 @@ describe("Settings system domains", () => {
     fireEvent.click(telegramSwitch);
     await waitFor(() => expect(requestMutationMock).toHaveBeenCalledTimes(1));
 
-    // Switch to System (RuntimeSettings): Telegram error must not appear under Langfuse.
     fireEvent.click(screen.getByRole("button", { name: "System" }));
     expect(await screen.findByRole("button", { name: "Install tracing support" })).toBeVisible();
     expect(screen.queryByText("Telegram channel failed")).not.toBeInTheDocument();
 
-    // Trigger Langfuse install failure -> emits role="alert" Toast.
     fireEvent.click(screen.getByRole("button", { name: "Install tracing support" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Langfuse install failed");
   });
@@ -511,6 +509,32 @@ describe("Settings system domains", () => {
     expect(screen.getByRole("button", { name: "Open details for cron" })).toBeVisible();
   });
 
+  it("reuses the automation list after a chat action but always rechecks editable settings", async () => {
+    const client = new NanobotClient({ url: "ws://example.test" });
+    const job = {
+      id: "daily", name: "Daily summary", enabled: true, schedule: { kind: "cron", expr: "0 9 * * *" },
+      payload: { message: "Summarize the day" }, state: { next_run_at_ms: Date.now() + 60_000 },
+    };
+    const fetcher = vi.fn(async (url: string) => jsonResponse(url === "/api/settings" ? settingsPayload() : { jobs: [job] }));
+    vi.stubGlobal("fetch", fetcher);
+    const open = () => renderSettingsView({ client, initialSection: "automations", initialSettings: settingsPayload(), showSidebar: false });
+    const first = open();
+    expect(await screen.findByRole("button", { name: /Daily summary/ })).toBeVisible();
+    first.unmount();
+    const second = open();
+    expect(screen.getByRole("button", { name: /Daily summary/ })).toBeVisible();
+    await act(async () => {});
+    second.unmount();
+    client.requestMutation = vi.fn().mockResolvedValue({ jobs: [] });
+    await runAutomationAction(client, "delete", "daily");
+    open();
+    await act(async () => {});
+    expect(document.querySelector(".automation-calendar-day")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Daily summary/ })).toBeNull();
+    expect(fetcher.mock.calls.filter(([url]) => url === "/api/webui/automations")).toHaveLength(1);
+    expect(fetcher.mock.calls.filter(([url]) => url === "/api/settings")).toHaveLength(3);
+  });
+
   it("creates automations from the empty state, filters statuses, offers empty-filter recovery, and coalesces focus refreshes", async () => {
     const onBackToChat = vi.fn();
     const onStartAutomationChat = vi.fn().mockResolvedValue(true);
@@ -730,7 +754,6 @@ describe("Settings system domains", () => {
     expect(uninstallFetch.mock.calls.filter(([url]) => String(url).includes("cli-apps"))).toHaveLength(0);
     resetScenario();
 
-    // NAN-878: Initial catalog load error unwraps JSON error, avoids blank 0 / empty message, and recovers on Retry.
     let failFirst = true;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

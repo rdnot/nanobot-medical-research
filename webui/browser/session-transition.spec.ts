@@ -7,7 +7,8 @@ async function installPreview(page: Page) {
   await page.route("**/api/commands", route => route.fulfill({ json: { commands: [] } }));
   await page.route("**/api/sessions/*/webui-thread?*", route => {
     const topic = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[3]).split(":")[1];
-    return route.fulfill({ json: { schemaVersion: 3, projection: "events", events: [
+    return route.fulfill({ json: { schemaVersion: 3, projection: "events",
+      page: { user_message_offset: 0, has_more_before: false, has_more_after: false, history_generation: "g" }, events: [
       { event: "user_message", chat_id: topic, projection_id: `${topic}-prompt`, turn_id: "fixture-turn", starts_turn: true, text: `Question for ${topic}` },
       { event: "message", chat_id: topic, projection_id: `${topic}-answer`, turn_id: "fixture-turn", text: `Answer for ${topic}\n\n` + "A long conversation stays at its reading position.\n\n".repeat(25) },
     ] } });
@@ -132,6 +133,12 @@ test.describe("touch message actions", () => {
 
   test("opens message navigation without a hardware keyboard", async ({ page }) => {
     await installPreview(page);
+    await page.route("**/api/session-search", route => {
+      expect(route.request().postDataJSON()).toEqual({ query: "question for plain", chatIds: ["plain"], mode: "messages" });
+      return route.fulfill({ json: { matches: [
+        { chatId: "plain", messageId: "plain-prompt", preview: "Question for plain", cursor: "c", generation: "g" },
+      ] } });
+    });
     await page.goto("/browser/fixture.html?case=session-transition");
     await page.getByRole("button", { name: "Message navigation" }).tap();
     const dialog = page.getByRole("dialog", { name: "My messages" });
@@ -166,7 +173,6 @@ test("blocked goal, goal cancellation, and long goal summaries stay readable acr
       const body = dialog.locator(".goal-island-body");
       await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
       expect(await body.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
-      // Emit a live goal event without an outside pointer click dismissing the open panel.
       await page.getByRole("button", { name: "Block goal" }).evaluate(button => (button as HTMLButtonElement).click());
       await expect(page.getByRole("status", { name: "Blocked: Waiting for a workspace permission decision." })).toBeVisible();
       await expect.poll(() => body.evaluate(el => el.scrollTop)).toBe(0);
@@ -384,7 +390,6 @@ for (const dark of [false, true]) {
         await expect(dialog.locator(".goal-island-reason p")).toHaveText("Waiting for a workspace permission decision.");
         const reasonColor = await dialog.locator(".goal-island-reason p").evaluate(el => getComputedStyle(el).color);
         expect(await dialog.locator(".goal-island-status-icon").evaluate(el => getComputedStyle(el).color)).toBe(reasonColor);
-        // The footer popover opens above its trigger, over the mobile text field.
         if (footerGoal) await goalTrigger.click();
         else await page.getByRole("textbox").click();
         await expect(dialog).not.toBeVisible();
@@ -540,7 +545,6 @@ test("goal notch follows workbench pane, collapses smoothly across widths, and r
         const compact = await trigger.boundingBox();
         await trigger.click();
         if (width < 768) {
-          // The mobile goal is a popover above the composer, not a morphing header notch.
           const details = page.getByRole("dialog", { name: "Goal", exact: true });
           await expect(details).toBeVisible();
           await page.keyboard.press("Escape");
@@ -559,7 +563,6 @@ test("goal notch follows workbench pane, collapses smoothly across widths, and r
           await panel.evaluate(el => { for (const animation of el.getAnimations({ subtree: true })) animation.currentTime = 120; });
           const surface = panel.locator(":scope > .goal-island-surface");
           const middle = await surface.boundingBox();
-          // The visual notch shrinks, not the laid-out surface under its scrollable document.
           const layout = await surface.evaluate(el => ({ width: el.clientWidth, height: el.clientHeight }));
           expect(Math.abs(layout.width - expanded!.width)).toBeLessThan(1);
           expect(Math.abs(layout.height - expanded!.height)).toBeLessThan(1);

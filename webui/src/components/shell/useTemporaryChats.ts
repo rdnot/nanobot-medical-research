@@ -135,14 +135,14 @@ export function useTemporaryChatActions(state: TemporaryState, {
         activeKey: nextSession.key,
         settingsSection: "overview",
         temporary: true,
-      }, { animate: false });
+      }, { animate: false, preserveTransition: Boolean(onAssigned) });
       return nextSession.chatId;
     },
     [client, navigate],
   );
 
   const onTemporaryChatEnabledChange = useCallback((enabled: boolean) => {
-    if (view !== "chat" || activeKey) return;
+    if ((view !== "chat" && view !== "overview") || (view === "chat" && activeKey)) return;
     setTemporaryChatEnabled(enabled);
     setWorkspaceError(null);
   }, [activeKey, view]);
@@ -189,9 +189,6 @@ export function useTemporaryChatActions(state: TemporaryState, {
     let fallbackHash: string | null = null;
     if (wasActive) {
       setWorkspaceError(null);
-      // Closing invalidates the source session immediately. Commit its replacement
-      // in the same batch rather than leaving cleanup an invalid active route
-      // while a view-transition capture is pending.
       navigate({
         view: "chat",
         activeKey: remaining[0]?.key ?? null,

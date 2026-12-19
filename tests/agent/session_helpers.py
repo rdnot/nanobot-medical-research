@@ -12,6 +12,7 @@ from nanobot.agent.hook import AgentHook, AgentTurnHookFactory
 from nanobot.agent.loop import AgentLoop
 from nanobot.agent.model_presets import PresetCatalogLoader, PresetSnapshotLoader
 from nanobot.agent.model_runtime import ModelRuntimeResolver
+from nanobot.agent.tool_assembly import register_default_tools
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.turn_delivery import TurnDeliveryFactory
 from nanobot.bus.events import InboundMessage
@@ -44,7 +45,6 @@ class _LoopServices(TypedDict, total=False):
     hook_factories: list[AgentTurnHookFactory] | None
     hooks: list[AgentHook] | None
     recovery_admission: RecoveryAdmission | None
-    runtime_model_publisher: Callable[[str, str | None], None]
     turn_delivery_factory: TurnDeliveryFactory
 
 
@@ -57,11 +57,11 @@ def make_agent_loop(
     preset_snapshot_loader: PresetSnapshotLoader | None = None,
     preset_catalog_loader: PresetCatalogLoader | None = None,
     max_tool_iterations: int | None = None, session_ttl_minutes: int = 0, timezone: str = "UTC",
-    tools_config: ToolsConfig | None = None, tool_registry: ToolRegistry | None = None,
+    tools_config: ToolsConfig | None = None, network_config: NetworkConfig | None = None,
+    tool_registry: ToolRegistry | None = None,
     context_builder: ContextBuilder | None = None, session_manager: SessionManager | None = None,
     **services: Unpack[_LoopServices],
 ) -> AgentLoop:
-    """Compose a test loop with an isolated workspace and no background idle scan."""
     settings = AgentDefaults(
         workspace=str(workspace), timezone=timezone, session_ttl_minutes=session_ttl_minutes,
         idle_compact_check_interval_seconds=0,
@@ -76,18 +76,25 @@ def make_agent_loop(
         provider_snapshot_loader=provider_snapshot_loader, preset_catalog_loader=preset_catalog_loader,
         preset_snapshot_loader=preset_snapshot_loader,
     )
-    return AgentLoop(
+    resolved_tools_config = tools_config if tools_config is not None else ToolsConfig()
+    resolved_network_config = network_config if network_config is not None else NetworkConfig()
+    loop = AgentLoop(
         bus=bus, runtime_resolver=runtime, settings=settings,
         context_builder=context_builder if context_builder is not None else ContextBuilder(workspace, timezone=timezone),
         session_manager=session_manager if session_manager is not None else SessionManager(workspace),
         tool_registry=tool_registry if tool_registry is not None else ToolRegistry(),
-        tools_config=tools_config if tools_config is not None else ToolsConfig(),
-        network_config=NetworkConfig(), provider_snapshot_loader=provider_snapshot_loader, **services,
+        restrict_to_workspace=resolved_tools_config.restrict_to_workspace, **services,
     )
+    register_default_tools(
+        loop,
+        tools_config=resolved_tools_config,
+        network_config=resolved_network_config,
+        provider_snapshot_loader=provider_snapshot_loader,
+    )
+    return loop
 
 
 def visible_message(message: dict) -> dict:
-    """Project raw runner or persisted messages without model-only context."""
     marker = message.get("_meta", {}).get(RUNTIME_CONTEXT_MESSAGE_META)
     if marker is not None:
         message = {**message, RUNTIME_CONTEXT_HISTORY_META: marker}
@@ -95,13 +102,11 @@ def visible_message(message: dict) -> dict:
 
 
 async def run_session(loop: AgentLoop, msg: InboundMessage) -> None:
-    """Submit input and wait for its session worker to finish."""
     await loop._enqueue_session_message(msg)
     await asyncio.gather(*loop._active_tasks[msg.session_key])
 
 
 async def stop_loop(loop: AgentLoop, worker: asyncio.Task[None], *, timeout: float) -> None:
-    """Stop an integration loop, retaining native shutdown stacks on timeout."""
     loop.stop()
     try:
         await asyncio.wait_for(worker, timeout=timeout)
@@ -114,7 +119,6 @@ async def stop_loop(loop: AgentLoop, worker: asyncio.Task[None], *, timeout: flo
 
 
 def mock_session_manager(*_args, **_kwargs):
-    """Model the asynchronous state boundary in scheduler-only unit tests."""
     from unittest.mock import AsyncMock, MagicMock
 
     from nanobot.session.manager import Session, SessionManager
@@ -135,7 +139,6 @@ def mock_session_manager(*_args, **_kwargs):
 
 
 def append_session_history(sessions: SessionManager, key: str, facts: list[HistoryFact]) -> None:
-    """Append offline fixture/test facts with the current admitted generation."""
     sessions._require_offline_mutation()
 
     def append() -> None:
@@ -151,7 +154,6 @@ def append_session_history(sessions: SessionManager, key: str, facts: list[Histo
 def append_transcript_object(
     session_key: str, obj: dict[str, Any], *, sessions: SessionManager,
 ) -> None:
-    """Offline test fixture helper; runtime writes through the async recorder."""
     from nanobot.webui.history import fact_from_record
     from nanobot.webui.transcript import _record_for_append
 
@@ -159,7 +161,6 @@ def append_transcript_object(
 
 
 async def run_cron_job(service: CronService, job_id: str, force: bool = False) -> bool:
-    """Manually run a cron job in tests without disturbing the service's running state."""
     with service.admission.activity():
         if service.is_running(job_id):
             return False
@@ -188,7 +189,6 @@ async def run_cron_job(service: CronService, job_id: str, force: bool = False) -
 
 
 async def set_session_policy(state: SessionState, key: str, policy: SessionPolicy) -> None:
-    """Configure runtime policy on a durable session in tests."""
     def configure() -> None:
         session = state._load(key)
         assert session is not None and session.policy.persist
@@ -201,7 +201,6 @@ async def set_session_policy(state: SessionState, key: str, policy: SessionPolic
 
 
 def peek_session(state: SessionState, key: str) -> Session | None:
-    """Inspect a detached full cached session view in tests without storage I/O."""
     session = state._cached_view(key)
     if session is None or session.message_offset > 0:
         return None

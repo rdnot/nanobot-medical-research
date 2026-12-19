@@ -158,6 +158,8 @@ interface ThreadShellProps extends FirstMessageOptions {
   multiplePanes?: boolean;
   composerInputAriaLabel?: string;
   emptyComposerVariant?: "hero" | "thread";
+  heroBelowComposer?: ReactNode;
+  heroScrollToTopSignal?: number;
   workspaceScope?: WorkspaceScopePayload | null;
   workspaceDefaultScope?: WorkspaceScopePayload | null;
   workspaceControls?: WorkspacesPayload["controls"] | null;
@@ -225,6 +227,8 @@ function ThreadShellContent({
   multiplePanes = false,
   composerInputAriaLabel,
   emptyComposerVariant = "hero",
+  heroBelowComposer,
+  heroScrollToTopSignal,
   workspaceScope = null,
   workspaceDefaultScope = null,
   workspaceControls = null,
@@ -254,7 +258,7 @@ function ThreadShellContent({
     }),
     [historyKey, sessions, titleOverrides],
   );
-  const { client, ingressLimits, modelName, token, webuiCapabilities } = useClient();
+  const { client, ingressLimits, modelName, token, getToken, webuiCapabilities } = useClient();
   const { status: connectionStatus, disconnected: connectionOffline } = useGatewayOfflineState(client);
   const online = connectionStatus === "open";
   const {
@@ -324,7 +328,6 @@ function ThreadShellContent({
   }, [hasAppMentions, requestMentionCatalogs]);
   const { composerContextUsage, composerRoundUsage, contextGraphSnapshots, hasHistory } = useThreadUsage(stream);
   const currentGoalState = session && messagesReady ? goalState : undefined;
-  // Recovery decisions gate queued input, not the ledger-owned run state.
   const recoveryNeedsDecision = !channelSession && (recoveryState?.status === "awaiting_user"
     || recoveryState?.status === "failed");
   const submittedViewportTurnId = submittedViewportTurn?.chatId === chatId
@@ -353,9 +356,14 @@ function ThreadShellContent({
     channelSession, workspaceScope, notify, t,
     onCreateChat, pendingFirstMessage, onPendingFirstMessageConsumed,
   }, thread.delivery, draft.delivery, model.delivery);
+  const lastHeroResetRef = useRef(heroScrollToTopSignal);
+  useEffect(() => {
+    if (lastHeroResetRef.current === heroScrollToTopSignal) return;
+    lastHeroResetRef.current = heroScrollToTopSignal;
+    if (!session && booting) cancelOpeningMessage();
+  }, [booting, cancelOpeningMessage, heroScrollToTopSignal, session]);
   const availableSlashCommands = useThreadSlashCommands(temporary, channelSession);
 
-  // Keep the preview out of history and the run ledger until the gateway assigns its chat.
   const opening = !session && !openingHistoryKey && openingMessage?.draftKey === draftKey;
   const landingChat = !!chatId && chatId === landingChatId;
   const firstPrompt = opening || landingChat ? openingMessage?.prompt : undefined;
@@ -363,7 +371,6 @@ function ThreadShellContent({
   const initialHistoryFailed = Boolean((session || openingHistoryKey) && historyError && viewportMessages.length === 0 && !initialHistoryLoading);
   const showHeroComposer = viewportMessages.length === 0 && !initialHistoryLoading && !initialHistoryFailed;
   const composerVariant = showHeroComposer ? emptyComposerVariant : "thread";
-  // Hide the picker through the first-send handoff, before the saved session row arrives.
   const projectLocked = !session ? booting : session.projectLocked !== false
     || pendingFirstTargetChatId === chatId || pendingFirstMessage?.chatId === chatId
     || (messagesReady && messages.some(row => row.role === "user" && row.deliveryStatus !== "failed"));
@@ -486,12 +493,12 @@ function ThreadShellContent({
         draftStore={activeDraftStore}
         persistDraft={persistDraft}
         onSend={session ? handleThreadSend : handleWelcomeSend}
-        autoFocus={!searchTarget && (!session || (composerActive && !openingHistoryKey))}
+        autoFocus={!searchTarget && composerActive && (!session || !openingHistoryKey)}
         onNavigationFocus={onNavigationFocus}
         imageInputBlocked={imageInputBlocked}
         onInspectImagePreset={inspectImagePreset}
         disabled={session ? !chatId || !!pendingWorkspaceScope || temporaryReadOnly : booting}
-        onCancelSend={opening ? cancelOpeningMessage : undefined}
+        onCancelSend={(opening || (booting && !session && !openingHistoryKey)) ? cancelOpeningMessage : undefined}
         placeholder={temporaryReadOnly ? t("temporaryChat.disconnectedPlaceholder") : undefined}
         inputAriaLabel={composerInputAriaLabel}
         targetPaneControl={composerTargetControl}
@@ -499,6 +506,7 @@ function ThreadShellContent({
         {...modelControls}
         renderContextUsage={renderContextUsage}
         variant={session || openingHistoryKey || firstPrompt ? composerVariant : "hero"}
+        withOverview={Boolean(heroBelowComposer && showHeroComposer)}
         surfaceRef={setComposerSurface}
         slashCommands={availableSlashCommands}
         onMentionSearch={requestMentionCatalogs}
@@ -578,8 +586,11 @@ function ThreadShellContent({
         hideTrigger={!showPromptNavigatorTrigger}
         shortcutEnabled={composerActive}
         messages={displayMessages}
+        chatId={session.chatId}
+        getToken={getToken}
         prompts={promptNavigation.prompts}
         onJumpToPrompt={(promptId) => viewportRef.current?.jumpToUserPrompt(promptId)}
+        onJumpToMessage={promptNavigation.openSearch}
       />
     </Suspense>
   ) : undefined;
@@ -631,8 +642,6 @@ function ThreadShellContent({
     return resolved ? { ...resolved, navigable: resolved.navigable && Boolean(onSelectSession) } : null;
   }, [onSelectSession, session, sessions]);
 
-  // Fetch the viewport in parallel with history, but don't replace a live
-  // loading skeleton with a second copy when the code arrives first.
   const waitingForHistory = initialHistoryLoading && viewportMessages.length === 0;
   const [coldStart, setColdStart] = useState(waitingForHistory);
   if (coldStart && !waitingForHistory) setColdStart(false);
@@ -697,6 +706,7 @@ function ThreadShellContent({
       toastViewport={toastViewport}
       emptyState={viewportMessages.length ? <ThreadLoadingSkeleton /> : emptyState}
       composer={inlineComposerHost}
+      belowComposer={showHeroComposer && !session && !openingHistoryKey ? heroBelowComposer : undefined}
       initialLoading={!showHeroComposer}
       onComposerLayoutChange={alignSidebar}
     />

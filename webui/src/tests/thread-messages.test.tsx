@@ -12,7 +12,6 @@ import { preloadMarkdownText } from "@/components/MarkdownText";
 import { projectThreadEvents } from "@/lib/thread-event-projection";
 import type { UIMessage } from "@/lib/types";
 
-// These DOM tests exercise disclosure/source contracts; the real shadow renderer runs in browser tests.
 vi.mock("@/components/thread/activity/DiffSyntaxHighlight", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/components/thread/activity/DiffSyntaxHighlight")>();
   return { ...actual, DiffSyntaxHighlight: actual.PlainDiffLines };
@@ -67,7 +66,6 @@ describe("ThreadMessages", () => {
     expect(link).toHaveFocus();
     expect(link).toHaveAttribute("href", "https://example.com/?q=one#two");
     expect(link).toHaveAttribute("target", "_blank");
-    // Happy DOM follows native links; verify the event without accessing the network.
     const navigation = (window as unknown as HappyWindow).happyDOM.settings.navigation;
     const previous = navigation.disableMainFrameNavigation;
     navigation.disableMainFrameNavigation = true;
@@ -123,7 +121,6 @@ describe("ThreadMessages", () => {
     expect(onQuoteSelection).toHaveBeenCalledWith("selected answer", { unit: "a1", start: 4, end: 19 }, true);
     expect(removeAllRanges).toHaveBeenCalled();
 
-    // Pointer drag selections wait until pointerup before showing the floating quote capsule.
     fireEvent.pointerDown(screen.getByText("The selected answer excerpt"), { button: 0, pointerType: "mouse" });
     document.dispatchEvent(new Event("selectionchange"));
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -267,7 +264,7 @@ describe("ThreadMessages", () => {
     resetScenario();
 
     {
-      let notify: (entries: Array<{ isIntersecting: boolean }>) => void = () => {};
+      let notify: (entries: Array<{ isIntersecting: boolean; boundingClientRect?: DOMRect }>) => void = () => {};
       vi.stubGlobal("IntersectionObserver", class {
         constructor(callback: typeof notify) { notify = callback; }
         observe() {}
@@ -281,7 +278,8 @@ describe("ThreadMessages", () => {
       const unit = screen.getByText("historical answer").closest<HTMLElement>("[data-thread-display-unit]")!;
       vi.spyOn(unit, "getBoundingClientRect").mockReturnValue({ height: 240 } as DOMRect);
 
-      act(() => notify([{ isIntersecting: false }]));
+      // The split pane added an action row after the observer sampled the message.
+      act(() => notify([{ isIntersecting: false, boundingClientRect: new DOMRect(0, 0, 640, 192) }]));
       expect(unit.style.height).toBe("240px");
       expect(unit.childElementCount).toBe(0);
       act(() => notify([{ isIntersecting: false }, { isIntersecting: true }]));
@@ -335,8 +333,6 @@ describe("ThreadMessages", () => {
         expect(unit.style.height).toBe("240px");
 
         const getComputedStyleSpy = vi.spyOn(window, "getComputedStyle");
-        // Leading discrete resize applies immediately (avoiding delayed scroll shifts),
-        // while subsequent rapid drag ticks coalesce into a single settled update without getComputedStyle.
         act(() => {
           triggerResize(600);
           triggerResize(500);
@@ -1510,8 +1506,12 @@ describe("ThreadMessages", () => {
     }
   });
 
-  it("shows automated provenance labels alongside message timestamps", () => {
-    for (const kind of ["cron", "local_trigger", "trigger"] as const) {
+  it("shows custom automation provenance icons alongside message timestamps", () => {
+    for (const [kind, icon] of [
+      ["cron", "scheduled-automation"],
+      ["local_trigger", "trigger"],
+      ["trigger", "trigger"],
+    ] as const) {
       render(<ThreadMessages messages={[
         {
           id: "answer",
@@ -1525,7 +1525,11 @@ describe("ThreadMessages", () => {
       const side = within(sideActions(answer));
       const time = side.getByRole("time");
       expect(time, `kind=${kind}`).toHaveAttribute("datetime", new Date(2).toISOString());
-      expect(time.nextElementSibling, `kind=${kind}`).toHaveTextContent(/^trigger$/);
+      const indicator = time.nextElementSibling!;
+      expect(indicator, `kind=${kind}`).toHaveAttribute("data-automation-trigger");
+      expect(indicator, `kind=${kind}`).toHaveAccessibleName("Review schedule");
+      expect(indicator, `kind=${kind}`).toHaveTextContent("");
+      expect(indicator.querySelector(`svg[data-icon="${icon}"]`), `kind=${kind}`).toBeInTheDocument();
       resetScenario();
     }
   });

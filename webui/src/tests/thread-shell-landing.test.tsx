@@ -226,7 +226,6 @@ describe("ThreadShell", () => {
   });
 
   it("clears previous thread while loading, replaces skeleton with empty hero when no visible rows remain, and keeps cached messages visible", async () => {
-    // Clears previous thread immediately while next session loads.
     {
       const client = makeClient();
       let resolveChatB: ((value: { ok: boolean; status: number; json: () => Promise<unknown> }) => void) | null = null;
@@ -264,7 +263,6 @@ describe("ThreadShell", () => {
       await resetThreadSubtest();
     }
 
-    // Replaces initial history skeleton with empty composer when empty or system-only.
     for (const systemOnly of [false, true]) {
       let resolveHistory!: (response: Response) => void;
       vi.mocked(fetch).mockImplementation((input) => String(input).includes("/webui-thread")
@@ -284,7 +282,6 @@ describe("ThreadShell", () => {
       await resetThreadSubtest();
     }
 
-    // Keeps cached messages visible while the first history revalidation is pending.
     const cachedClient = makeClient();
     cachedClient.threadCache.set("websocket:cached-topic", transcriptFromSimpleMessages([
       { role: "assistant", content: "Cached answer" },
@@ -323,5 +320,54 @@ describe("ThreadShell", () => {
     expect(await screen.findByText("Restored answer")).toBeInTheDocument();
     expect(historyCalls).toBe(2);
     expect(screen.queryByText("Could not load conversation history")).not.toBeInTheDocument();
+  });
+
+  it("mounts heroBelowComposer only on blank hero and transitions cleanly on first submit", async () => {
+    const client = makeClient();
+    const scope = { project_path: "/srv/hero-overview", access_mode: "restricted" as const };
+    const onCreateChat = vi.fn().mockImplementation(async (_scope, _msg, _preset, onAssigned?: (chatId: string) => void) => {
+      onAssigned?.("chat-overview");
+      return "chat-overview";
+    });
+    const { rerender } = render(wrap(client, (
+      <ThreadShell
+        session={null}
+        title="nanobot"
+        hideHeader
+        onToggleSidebar={() => {}}
+        onCreateChat={onCreateChat}
+        workspaceScope={scope}
+        workspaceDefaultScope={scope}
+        heroBelowComposer={<div data-testid="embedded-overview-slot">Embedded overview</div>}
+      />
+    )));
+
+    const slot = screen.getByTestId("thread-hero-below-composer");
+    expect(slot).toContainElement(screen.getByTestId("embedded-overview-slot"));
+    expect(screen.getByTestId("thread-welcome-layout")).toHaveAttribute("data-layout", "hero");
+
+    fireEvent.change(screen.getByLabelText("Message input"), { target: { value: "Launch from overview" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => expect(onCreateChat).toHaveBeenCalledWith(scope, "Launch from overview", null, expect.any(Function)));
+    await waitFor(() => expect(screen.queryByTestId("embedded-overview-slot")).not.toBeInTheDocument());
+
+    await act(async () => {
+      rerender(wrap(client, (
+        <ThreadShell
+          session={session("chat-overview")}
+          title="Existing chat"
+          onToggleSidebar={() => {}}
+          heroBelowComposer={<div data-testid="embedded-overview-slot">Embedded overview</div>}
+        />
+      )));
+    });
+    await waitFor(() => expect(client.sendMessage).toHaveBeenCalledWith(
+      "chat-overview",
+      "Launch from overview",
+      undefined,
+      expect.objectContaining({ workspaceScope: scope }),
+    ));
+    expect(screen.queryByTestId("embedded-overview-slot")).not.toBeInTheDocument();
   });
 });

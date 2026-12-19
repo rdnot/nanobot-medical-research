@@ -161,16 +161,22 @@ async def test_inline_image_and_attachment_share_a_sized_url_live_and_in_history
     source = tmp_path / "plot.png"
     Image.new("RGB", (13, 7)).save(source)
     gateway, channel = _gateway(history, tmp_path, monkeypatch)
+    project = tmp_path / "project"
+    project.mkdir()
+    await gateway.workspaces.persist_scope("images", default_workspace_scope(project, False))
     ws = AsyncMock()
     channel._attach(ws, "images")
     metadata = await history.metadata("images", {WEBUI_TURN_METADATA_KEY: "turn-one"})
     await gateway.transcripts.append_user_message("images", "draw it", metadata=metadata)
     await channel.send(OutboundMessage(
-        channel="websocket", chat_id="images", content="![plot](plot.png)", media=[str(source)], metadata=metadata,
+        channel="websocket", chat_id="images", content=f"![plot](<{source.as_posix()}>)",
+        media=[str(source)], metadata=metadata,
     ))
 
     live = next(event for event in _frames(ws) if event["event"] == "message")
-    replay = next(event for event in (await _http_thread(gateway, "images"))["events"] if event["event"] == "message")
+    thread = await _http_thread(gateway, "images")
+    assert thread["workspace_scope"]["project_path"] == str(project.resolve())
+    replay = next(event for event in thread["events"] if event["event"] == "message")
     url = live["media_urls"][0]["url"]
     assert urlsplit(url).fragment == "nb-size=13x7"
     assert replay["media_urls"][0]["url"] == url
@@ -181,6 +187,10 @@ async def test_inline_image_and_attachment_share_a_sized_url_live_and_in_history
 async def test_signed_snapshots_survive_http_pagination_and_restart_without_rewriting_history(history, tmp_path, monkeypatch):
     Image.new("RGB", (18, 5)).save(tmp_path / "diagram.png")
     gateway, channel = _gateway(history, tmp_path, monkeypatch)
+    project = tmp_path / "project"
+    project.mkdir()
+    Image.new("RGB", (3, 2)).save(project / "diagram.png")
+    await gateway.workspaces.persist_scope("snapshots", default_workspace_scope(project, False))
     ws = AsyncMock()
     channel._attach(ws, "snapshots")
     metadata = await history.metadata("snapshots", {WEBUI_TURN_METADATA_KEY: "turn-one"})
@@ -195,7 +205,6 @@ async def test_signed_snapshots_survive_http_pagination_and_restart_without_rewr
     await channel.send_reasoning_delta("snapshots", "thinking", metadata, stream_id="primary")
     await delta(".png)")
 
-    # A second tab attaches before either stream ends. Nothing has been sealed yet.
     await channel.send_delta("elsewhere", "different chat", metadata, stream_id="primary")
     tab = AsyncMock()
     channel._webui_connections.add(tab)
@@ -277,7 +286,6 @@ async def test_signed_snapshots_survive_http_pagination_and_restart_without_rewr
         restarted, _ = _gateway(SimpleNamespace(sessions=restarted_sessions), tmp_path, monkeypatch)
         restarted_pages, replay = await all_pages(restarted)
         assert [page["page"] for page in restarted_pages] == [page["page"] for page in pages]
-        # Only the signed URL should change, in both the partial and final snapshots.
         new_url = check_image(restarted, next(e["text"] for e in replay if e["event"] == "stream_end"))
         assert new_url != signed_url
         assert replay == [

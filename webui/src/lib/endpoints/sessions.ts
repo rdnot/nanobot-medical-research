@@ -7,15 +7,19 @@ import { collectHistoryMatches, type HistorySearchHit, type HistorySearchPage } 
 import { isChannelChatAlias, isSessionKey } from "../session-identity";
 import { request, type WebUIMutationTransport, mutation, readEndpoint } from "./transport";
 import { notifyAutomationBindingsChanged } from "./automations";
+import { settingsRevisits } from "../settings-revisits";
 
 export function searchSessionHistory(
-  token: string, query: string, chatIds: string[], signal: AbortSignal,
+  token: string, query: string, scope: string[] | { chatId: string; messageCursor?: string }, signal: AbortSignal,
   onProgress?: (matches: readonly HistorySearchHit[]) => void,
-) {
-  return collectHistoryMatches(chatIds, signal, batch => request<HistorySearchPage>("/api/session-search", token, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, ...batch }), signal,
-  }), onProgress);
+): Promise<HistorySearchPage> {
+  const read = (batch: { chatIds: string[]; channelCursor?: string; mode?: "messages"; messageCursor?: string }) =>
+    request<HistorySearchPage>("/api/session-search", token, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query, ...batch }), signal,
+    });
+  if (!Array.isArray(scope)) return read({ chatIds: [scope.chatId], mode: "messages", messageCursor: scope.messageCursor });
+  return collectHistoryMatches(scope, signal, read, onProgress);
 }
 
 export async function fetchWorkbenchKeys(token: string): Promise<string[]> {
@@ -99,7 +103,10 @@ export async function deleteSession(
       ...(options?.confirmedAutomationIds?.length ? { confirmed_automation_ids: options.confirmedAutomationIds } : {}),
     },
   );
-  if (options?.confirmedAutomationIds?.length && result.deleted) notifyAutomationBindingsChanged();
+  if (options?.confirmedAutomationIds?.length && result.deleted) {
+    delete settingsRevisits(transport).automations;
+    notifyAutomationBindingsChanged();
+  }
   return result;
 }
 

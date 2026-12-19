@@ -19,10 +19,11 @@ def _make_loop(tmp_path: Path) -> AgentLoop:
     provider.get_default_model.return_value = "test-model"
     provider.estimate_prompt_tokens.return_value = (10, "test")
     provider.generation = GenerationSettings(max_tokens=100)
-    loop = make_agent_loop(bus=MessageBus(), provider=provider, workspace=tmp_path, model="test-model")
-    loop.provider.chat_stream_with_retry = AsyncMock(
+    # Upstream removed the AgentLoop.provider shim: mock the provider the loop resolves.
+    provider.chat_stream_with_retry = AsyncMock(
         return_value=LLMResponse(content="ok", tool_calls=[])
     )
+    loop = make_agent_loop(bus=MessageBus(), provider=provider, workspace=tmp_path, model="test-model")
     loop.tools.get_definitions = MagicMock(return_value=[])
     return loop
 

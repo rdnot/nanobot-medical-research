@@ -10,6 +10,7 @@ import { useRemoteConnections } from "@/components/remote/remote-context";
 import { LazyRemoteConnectionsPage } from "@/components/remote/LazyRemoteConnectionsPage";
 import { isChannelChatAlias } from "@/lib/session-identity";
 import { invalidateToolsCatalog } from "@/lib/tools-catalog-cache";
+import { expireSettingsRevisits } from "@/lib/settings-revisits";
 import { StartupShell } from "@/components/StartupShell";
 import type { ComposerDraftStore } from "@/lib/composer-draft";
 import { QueuedGuidanceContext } from "@/lib/queued-guidance-presence";
@@ -41,7 +42,12 @@ import { ThemeProvider, useTheme } from "@/hooks/useTheme";
 import { useReadingTypography } from "@/hooks/useReadingTypography";
 import { cn } from "@/lib/utils";
 import { channelPlatformLabel } from "@/channel-plugins/metadata";
-import { buildSessionIntelligence, type OverviewScope } from "@/lib/session-intelligence";
+import {
+  buildSessionIntelligence,
+  isChannelWorkspace,
+  type OverviewScope,
+  type ProjectWorkspaceGroup,
+} from "@/lib/session-intelligence";
 import { deriveTitle } from "@/lib/format";
 import { BrowserNotifications, useBrowserNotificationLifecycle } from "@/components/BrowserNotifications";
 import { ClientProvider, useClient } from "@/providers/ClientProvider";
@@ -114,6 +120,7 @@ function prefetchChat() {
       void import("@/components/MarkdownTextRenderer");
     }
   } else if (route.view === "overview" || route.landing) {
+    preloadThreadShell();
     void MissionControlView.preload();
   }
 }
@@ -198,7 +205,7 @@ function Shell({
   onNativeEngineRestart: () => Promise<string>;
 }) {
   const { t, i18n } = useTranslation();
-  const showToast = useToast()!; // App always renders Shell inside ToastProvider.
+  const showToast = useToast()!;
   const remoteConnections = useRemoteConnections();
   const versionCheck = useVersionCheck();
   const updateFlow = useUpdateFlow();
@@ -243,7 +250,7 @@ function Shell({
     localActive, managingConnections, initialRoute: initialRouteRef.current, temporarySessions,
   });
   const {
-    activeKey, view, pendingLanding, setPendingLanding, chatVisited, setChatVisited,
+    activeKey, view, pendingLanding, setPendingLanding, chatVisited,
     blankRestoreRevision, setBlankRestoreRevision, renderChat, settingsInitialSection,
     settingsFocus, sessionSearchOpen, setSessionSearchOpen, sessionSearchPresent,
     setSessionSearchPresent, creationNavigation, registerSettingsExitGuard, workspaceError,
@@ -253,6 +260,8 @@ function Shell({
   const [topBarThreadActionsHost, setTopBarThreadActionsHost] = useState<HTMLDivElement | null>(null);
   const [topBarGoalHost, setTopBarGoalHost] = useState<HTMLDivElement | null>(null);
   const [overviewScope, setOverviewScope] = useState<OverviewScope>("all");
+  const [overviewRequest, setOverviewRequest] = useState({ id: 0, expand: false });
+  const sessionProjectsRef = useRef<readonly ProjectWorkspaceGroup[]>([]);
   const mobileWorkbench = useMediaQuery("(max-width: 767px)");
   const lastActivePaneByTabRef = useRef(new Map<string, string>());
   const [creatingPaneKey, setCreatingPaneKey] = useState<string | null>(null);
@@ -274,7 +283,6 @@ function Shell({
   const { skills, loading: skillsLoading, error: skillsError } = useSkills(getToken);
   const [workspaceOverrides, setWorkspaceOverrides] =
     useState<Record<string, WorkspaceScopePayload>>({});
-  // Pending selections are presentation only, never used to build a send or file request.
   const [scopeEdits, setScopeEdits] = useState<Record<string, { pending?: WorkspaceScopePayload; error?: string }>>({});
   const requestWorkspaceScope = useCallback((chatId: string, next: WorkspaceScopePayload) => {
     if (client.status !== "open") {
@@ -291,13 +299,24 @@ function Shell({
   }), [client, t]);
   const visibleChatIdsRef = useRef<ReadonlySet<string>>(new Set());
   const pendingCreatedSessionKeyRef = useRef<string | null>(null);
-  const activeTemporarySession = activeKey ? temporarySessions[activeKey] ?? null : null;
+  const chatActiveKey = view === "overview" ? null : activeKey;
+  const activeTemporarySession = chatActiveKey ? temporarySessions[chatActiveKey] ?? null : null;
   const temporaryChatId = activeTemporarySession?.chatId ?? null;
   const temporaryChatActive = temporaryChatId !== null;
   const temporaryChatRequested = temporaryChatActive || temporaryChatEnabled;
+  const sessionsEmptyOnError =
+    sessionsError !== null && !loading && !sidebarStateLoading && topicSessions.length === 0 && temporarySessionList.length === 0;
+  const showHeroOverview =
+    !temporaryChatRequested
+    && (
+      sessions.length > 0
+      || temporarySessionList.length > 0
+      || archivedKeys.length > 0
+      || (view === "overview" && (loading || sidebarStateLoading || sessionsError !== null))
+    );
 
   const { counts: automationCountsByKey, refresh: refreshAutomationCounts } = useSessionAutomationCounts(
-    getToken, topicSessions.length > 0 && localActive && !managingConnections && (view === "overview" || sessionSearchOpen),
+    getToken, topicSessions.length > 0 && localActive && !managingConnections && (view === "overview" || (view === "chat" && activeKey === null && showHeroOverview) || sessionSearchOpen),
   );
 
   const caches = useThreadCaches({ pendingTemporaryDiscardsRef, temporarySessionList, draftStore });
@@ -331,25 +350,28 @@ function Shell({
     writeSessionUpdateChatIds(updatedChatIds);
   }, [updatedChatIds]);
 
-  useEffect(() => client.onReady(() => invalidateToolsCatalog(client)), [client]);
+  useEffect(() => client.onReady(() => {
+    invalidateToolsCatalog(client);
+    expireSettingsRevisits(client);
+  }), [client]);
 
   const activeSession = useMemo<ChatSummary | null>(() => {
-    if (!activeKey) return null;
-    if (temporarySessions[activeKey]) return temporarySessions[activeKey];
-    return topicSessions.find((s) => s.key === activeKey) ?? null;
-  }, [topicSessions, activeKey, temporarySessions]);
+    if (!chatActiveKey) return null;
+    if (temporarySessions[chatActiveKey]) return temporarySessions[chatActiveKey];
+    return topicSessions.find((s) => s.key === chatActiveKey) ?? null;
+  }, [topicSessions, chatActiveKey, temporarySessions]);
   const activeTabMatch = useMemo(() => (
-    activeKey && activeSession?.kind !== "channel" && !temporarySessions[activeKey]
-      ? workbenchTabForPane(workbenchState, activeKey)
+    chatActiveKey && activeSession?.kind !== "channel" && !temporarySessions[chatActiveKey]
+      ? workbenchTabForPane(workbenchState, chatActiveKey)
       : null
-  ), [activeKey, activeSession?.kind, temporarySessions, workbenchState]);
+  ), [chatActiveKey, activeSession?.kind, temporarySessions, workbenchState]);
   const activeTabKey = activeTabMatch?.tabKey ?? null;
   const activeTabState = activeTabMatch?.tab ?? null;
   const activePaneSession = activeSession;
   useEffect(() => {
-    if (!activeTabKey || !activeKey || !activeTabState?.paneKeys.includes(activeKey)) return;
-    lastActivePaneByTabRef.current.set(activeTabKey, activeKey);
-  }, [activeKey, activeTabKey, activeTabState]);
+    if (!activeTabKey || !chatActiveKey || !activeTabState?.paneKeys.includes(chatActiveKey)) return;
+    lastActivePaneByTabRef.current.set(activeTabKey, chatActiveKey);
+  }, [chatActiveKey, activeTabKey, activeTabState]);
 
   const updatedChatIdList = useMemo(() => Array.from(updatedChatIds), [updatedChatIds]);
   const recoveryChatIdList = useMemo(
@@ -363,10 +385,11 @@ function Shell({
   );
   const activeChatId = activePaneSession?.chatId ?? null;
   const chatVisible = renderChat && localActive && !managingConnections;
+  const renderWorkspaceSurface = (view === "chat" || view === "overview") && !pendingLanding;
+  const workspaceSurfaceVisible = renderWorkspaceSurface && localActive && !managingConnections;
   const [openingHistoryKey, setOpeningHistoryKey] = useState(() =>
     chatVisible && !remoteConnections?.embeddedManagement && !initialRouteRef.current?.temporary
       && !activeSession && activeKey?.startsWith("websocket:") ? activeKey : null);
-  // A cold deep link can turn out to be a secondary pane. Keep its React identity even after tab discovery.
   const openingPaneKey = useRef(openingHistoryKey).current;
   if (openingHistoryKey && (activeKey !== openingHistoryKey || !chatVisible)) setOpeningHistoryKey(null);
   const sessionsByKey = useMemo(() => new Map(topicSessions.map(session => [session.key, session])), [topicSessions]);
@@ -434,20 +457,18 @@ function Shell({
 
   useEffect(() => {
     if (!sessionsLoaded || sidebarStateLoading) return;
-    // Keep fetching the archived row until the server also sees the open chat as restored.
     const archived = new Set(serverArchivedKeys);
     const validKeys = new Set(sessions.map((session) => session.key));
     const active = (key: string) => validKeys.has(key) && !archived.has(key);
     const missingPane = Object.values(workbenchState.tabs).some(({ paneKeys }) => !paneKeys.every(active));
-    setIncludeArchived(sidebarState.view.show_archived || sessionSearchOpen || view === "overview" || missingPane
+    setIncludeArchived(sidebarState.view.show_archived || sessionSearchOpen || view === "overview" || (view === "chat" && activeKey === null && showHeroOverview) || missingPane
       || Boolean(activeKey && !temporarySessions[activeKey] && !active(activeKey)));
-  }, [activeKey, serverArchivedKeys, sessionSearchOpen, sessions, sessionsLoaded, sidebarState.view.show_archived,
+  }, [activeKey, serverArchivedKeys, sessionSearchOpen, sessions, sessionsLoaded, showHeroOverview, sidebarState.view.show_archived,
     sidebarStateLoading, temporarySessions, view, workbenchState]);
 
   useEffect(() => {
     if (!catalogLoaded || sidebarStateLoading) return;
     if (Object.values(workbenchState.tabs).every(tab => tab.paneKeys.every(key => nativeSessionKeys.has(key)))) return;
-    // Other windows' unsent panes are not in the session list. Confirm before pruning shared layout.
     let cancelled = false;
     void fetchWorkbenchKeys(getToken()).then(keys => {
       if (cancelled) return;
@@ -476,8 +497,7 @@ function Shell({
       return;
     }
     if (topicSessions.some((session) => session.key === activeKey)) return;
-    // WebKit can commit the route before useSessions' optimistic insert.
-    // Keep that just-created destination valid until the session list catches up.
+    // WebKit can commit the new chat route before useSessions' optimistic insert.
     if (pendingCreatedKey === activeKey || !catalogLoaded) return;
     navigate(
       currentRoute.view === "chat"
@@ -598,16 +618,41 @@ function Shell({
     activeWorkspaceScope,
   });
 
+  const syncDraftScopeFromOverview = useCallback((nextScope: OverviewScope) => {
+    if (nextScope === "all" || isChannelWorkspace(nextScope.projectId)) return;
+    const matched = sessionProjectsRef.current.find((group) => group.project.id === nextScope.projectId)?.project;
+    if (!matched) return;
+    setWorkspaceError(null);
+    if (matched.isGeneral || !matched.path) {
+      setDraftWorkspaceScope(
+        workspaces?.default_scope ? normalizeWorkspaceScope(workspaces.default_scope) : null,
+      );
+      return;
+    }
+    const accessMode = (draftWorkspaceScope ?? workspaces?.default_scope)?.access_mode ?? "restricted";
+    setDraftWorkspaceScope(normalizeWorkspaceScope({
+      project_path: matched.path,
+      project_name: matched.name,
+      access_mode: accessMode,
+    }));
+  }, [draftWorkspaceScope, setDraftWorkspaceScope, setWorkspaceError, workspaces?.default_scope]);
+
+  const handleOverviewScopeChange = useCallback((nextScope: OverviewScope) => {
+    setOverviewScope(nextScope);
+    syncDraftScopeFromOverview(nextScope);
+  }, [syncDraftScopeFromOverview]);
+
   const onNewChatInProject = useCallback((projectPath?: string, projectName?: string) => {
     const path = projectPath?.trim();
     const accessMode = workspaces?.default_scope.access_mode ?? "restricted";
-    navigate(defaultShellRoute(), { focusComposer: true });
     setTemporaryChatEnabled(false);
     setDraftWorkspaceScope(path ? normalizeWorkspaceScope({
       project_path: path, project_name: projectName, access_mode: accessMode,
     }) : null);
     setWorkspaceError(null);
     setSessionSearchOpen(false);
+    setOverviewRequest(({ id }) => ({ id: id + 1, expand: false }));
+    navigate(defaultShellRoute(), { focusComposer: true });
   }, [navigate, workspaces?.default_scope.access_mode]);
 
   const onNewChat = useCallback(() => {
@@ -623,13 +668,11 @@ function Shell({
     const key = "new:chat";
     const draft = draftStore.get(key, true);
     draftStore.discard(key);
-    // Overview normally keeps the composer mounted; this one has been dismissed.
-    setChatVisited(false);
+    setBlankRestoreRevision((revision) => revision + 1);
     setDraftWorkspaceScope(null);
     navigate(overviewShellRoute(null), { animate: false });
     const undo = () => {
       if (draftStore.get(key, true)) {
-        // Leave the newer start page alone; the dismissed draft gets its own topic.
         void createChat(activeWorkspaceScope).then((chatId) => {
           if (draft) draftStore.set(`websocket:${chatId}`, draft, true);
           showToast({ tone: "success", message: t("toast.unarchivedSingle") });
@@ -640,7 +683,6 @@ function Shell({
         return;
       }
       if (draft) draftStore.set(key, draft, true);
-      // The start page may already be mounted with an empty composer.
       setBlankRestoreRevision((revision) => revision + 1);
       setTemporaryChatEnabled(false);
       setDraftWorkspaceScope(activeWorkspaceScope);
@@ -727,15 +769,22 @@ function Shell({
     void forward.then(saved => { if (saved) handle.update(notice); else handle.dismiss(); });
   }
 
+  const onOverviewIntent = useCallback(() => {
+    void MissionControlView.preload();
+  }, []);
+
   const onOpenOverview = useCallback((scope?: OverviewScope) => {
     setSessionSearchOpen(false);
+    setTemporaryChatEnabled(false);
+    if (scope !== undefined) handleOverviewScopeChange(scope);
+    const expand = Boolean(draftStore.get("new:chat", true)?.text.trim());
+    setOverviewRequest(({ id }) => ({ id: id + 1, expand }));
     if ((scope === undefined || scope === "all") && !sidebarStateLoading && sessionsError === null && topicSessions.length === 0 && temporarySessionList.length === 0) {
       navigate({ view: "chat", activeKey: null, settingsSection: "overview" });
       return;
     }
-    if (scope !== undefined) setOverviewScope(scope);
-    navigate(overviewShellRoute(activeKey));
-  }, [activeKey, navigate, sessionsError, sidebarStateLoading, temporarySessionList.length, topicSessions.length]);
+    navigate(overviewShellRoute(null));
+  }, [draftStore, handleOverviewScopeChange, navigate, sessionsError, sidebarStateLoading, temporarySessionList.length, topicSessions.length]);
 
   const onOpenSessionSearch = useCallback(() => {
     setSessionSearchOpen(true);
@@ -765,7 +814,6 @@ function Shell({
       const target = workbenchTabForPane(origin.workbenchState, activeKey);
       if (!origin.sessionsByKey.has(activeKey) || origin.archivedPaneKeys.has(activeKey)
         || target.tabKey !== tabKey || target.tab.paneKeys.length >= MAX_WORKBENCH_PANES) return;
-      // A late success still belongs to the original group, not the current view.
       updateWorkbenchState((current) => addWorkbenchPane(current, activeKey, paneKey));
       if (visit !== creationNavigation.current) return;
       pendingCreatedSessionKeyRef.current = paneKey;
@@ -888,7 +936,6 @@ function Shell({
   }, [client, onModelNameChange]);
 
   useEffect(() => {
-    // A run can start and finish between paints. Track unread edges, not renders.
     const clearUpdate = (chatId: string) => setUpdatedChatIds((current) => {
       if (!current.has(chatId)) return current;
       const next = new Set(current);
@@ -930,7 +977,7 @@ function Shell({
     renderedActivePaneKey, renderedWorkbenchLayout, renderedWorkbenchSplitRatios, paneGroups,
     activePaneLimitReached,
   } = useVisiblePanes({
-    activeKey, workbenchState, nativeSessionKeys, temporaryChatActive, activeSession,
+    activeKey: chatActiveKey, workbenchState, nativeSessionKeys, temporaryChatActive, activeSession,
     activeTabState, openingPaneKey, sessionsByKey, titleForSession, headerTitle,
   });
 
@@ -1073,8 +1120,6 @@ function Shell({
       : t("app.documentTitle.base");
   }, [localActive, activeSession, headerTitle, i18n.resolvedLanguage, t, view]);
 
-  // List and preference events can arrive separately in another window.
-  // A stale pin must never promote an archived pane, including in mixed tabs.
   const visiblePins = useMemo(() => archivePins.filter((key) => !archivedPaneKeys.has(key)),
     [archivedPaneKeys, archivePins]);
 
@@ -1113,6 +1158,7 @@ function Shell({
       workspaces?.default_scope.project_path,
     ],
   );
+  sessionProjectsRef.current = sessionIntelligence.projects;
 
   const temporaryDialogues = useMemo(() => temporarySessionList.map((session): TemporaryDialogue => ({
     session, title: deriveTemporaryChatTitle(session.preview, t("temporaryChat.title")),
@@ -1142,8 +1188,8 @@ function Shell({
   }
 
   const activeEnrichedSession = useMemo(
-    () => (activeKey && !temporaryChatActive ? sessionIntelligence.byKey.get(activeKey) ?? null : null),
-    [activeKey, sessionIntelligence.byKey, temporaryChatActive],
+    () => (chatActiveKey && !temporaryChatActive ? sessionIntelligence.byKey.get(chatActiveKey) ?? null : null),
+    [chatActiveKey, sessionIntelligence.byKey, temporaryChatActive],
   );
 
   const availableUpdate = localActive && !isNativeRuntime(effectiveRuntimeSurface)
@@ -1163,14 +1209,12 @@ function Shell({
     };
   }, [showHostChrome]);
 
-  const sessionsEmptyOnError =
-    sessionsError !== null && !loading && !sidebarStateLoading && topicSessions.length === 0 && temporarySessionList.length === 0;
-
   return (
     <ThemeProvider theme={theme}>
       <ChannelPairingProvider>
       <StarPrompt ready={localActive && !managingConnections && !loading && !sidebarStateLoading} />
       <div
+        data-workspace-shell=""
         className={cn(
           "relative flex h-full w-full flex-col overflow-hidden",
           showHostChrome && "host-window-shell",
@@ -1192,7 +1236,6 @@ function Shell({
           hostChromeInset={showHostChrome}
           availableUpdate={availableUpdate}
           onOpenOverview={onOpenOverview}
-          overviewScope={overviewScope}
           onBackToChat={managingConnections ? () => remoteConnections?.closeManagement() : onBackToChat}
           onSelectSession={onSelectChat}
           onTogglePinActiveDialogue={toggleActiveDialoguePin}
@@ -1210,6 +1253,7 @@ function Shell({
           onOpenAutomations={() => (!managingConnections && view === "automations" ? onBackToChat() : onOpenAutomations())}
           onOpenSettings={() => (!managingConnections && view === "settings" ? onBackToChat() : onOpenSettings())}
           onOpenUpdates={() => onOpenSettings("about")}
+          onOverviewIntent={onOverviewIntent}
           onSettingsIntent={onSettingsIntent}
           onToggleTheme={toggle}
           onThreadActionsHostChange={setTopBarThreadActionsHost}
@@ -1255,49 +1299,14 @@ function Shell({
               {pendingLanding && (loading || sessionsError === null) && localActive && !managingConnections ? (
                 <StartupShell embedded surface="overview" />
               ) : null}
-              {view === "overview" && localActive && !managingConnections ? (
-                <Suspense fallback={<StartupShell embedded surface="overview" />}>
-                  <div
-                    className={sessionsEmptyOnError ? "hidden" : "flex min-h-0 flex-1 flex-col"}
-                    aria-hidden={sessionsEmptyOnError || undefined}
-                    {...(sessionsEmptyOnError ? { inert: "" } : {})}
-                  >
-                    <MissionControlView
-                      refreshAutomationCounts={refreshAutomationCounts}
-                      intelligence={sessionIntelligence}
-                      temporarySessions={sidebarStateLoading ? [] : temporarySessionList}
-                      loading={sidebarStateLoading}
-                      activeKey={activeKey}
-                      scope={overviewScope}
-                      onScopeChange={setOverviewScope}
-                      onSelectSession={onSelectChat}
-                      onCloseTemporaryChat={onCloseTemporaryChat}
-                      onSelectWorkbenchGroup={onSelectSidebarTab}
-                      onNewChat={onNewChat}
-                      onNewChatInProject={onNewChatInProject}
-                      onTogglePin={onTogglePin}
-                      onArchiveMany={onArchiveMany}
-                      onRequestDeleteMany={(items) => { void onRequestDeleteMany(items); }}
-                      onRequestRename={onRequestRename}
-                      onRequestRenameProject={onRequestRenameProject}
-                      onRequestRenameTab={onRequestRenameTab}
-                      onCreateTab={mobileWorkbench ? undefined : (paneKey) => { void onCreateWorkbenchTab(paneKey); }}
-                      onCreateGroup={mobileWorkbench ? undefined : onCreateWorkbenchGroup}
-                      onAttachPanesToTab={mobileWorkbench ? undefined : onAttachPanesToTab}
-                      onDetachPaneFromTab={mobileWorkbench ? undefined : onDetachPaneFromTab}
-                      onDissolveTab={mobileWorkbench ? undefined : onDissolveWorkbenchTab}
-                    />
-                  </div>
-                </Suspense>
-              ) : null}
-              {(renderChat || chatVisited) && <div
+              {(renderWorkspaceSurface || chatVisited) && <div
                 className={cn(
                   "absolute inset-0 flex flex-col",
-                  view !== "chat" && "hidden",
+                  view !== "chat" && view !== "overview" && "hidden",
                 )}
               >
-                <ThreadVisibilityContext.Provider key={blankRestoreRevision} value={chatVisible}>
-                  <Suspense fallback={<StartupShell embedded surface="chat" existingChat={Boolean(activeKey)} />}>
+                <ThreadVisibilityContext.Provider key={blankRestoreRevision} value={workspaceSurfaceVisible}>
+                  <Suspense fallback={<StartupShell embedded surface={view === "overview" ? "overview" : "chat"} existingChat={Boolean(chatActiveKey)} />}>
                     {chatVisible && renderedWorkbenchPanes.some(pane => pane.key === creatingPaneKey || pane.key === `websocket:${forkingChatId}`) && (
                       <ThreadToastViewport>
                         <PersistentToast
@@ -1358,9 +1367,9 @@ function Shell({
                           return (
                             <ThreadShell
                               session={activeSession}
-                              searchTarget={chatVisible && searchDestination && searchDestination.key === activeSession?.key ? searchDestination.target : undefined}
-                              openingHistoryKey={openingHistoryKey}
-                              onNavigationFocus={chatVisible && composerFocusTarget === activeKey ? consumeComposerFocus : undefined}
+                              searchTarget={workspaceSurfaceVisible && searchDestination && searchDestination.key === activeSession?.key ? searchDestination.target : undefined}
+                              openingHistoryKey={view === "overview" ? null : openingHistoryKey}
+                              onNavigationFocus={workspaceSurfaceVisible && composerFocusTarget === chatActiveKey ? consumeComposerFocus : undefined}
                               sessions={topicSessions}
                               titleOverrides={sidebarState.title_overrides}
                               title={headerTitle}
@@ -1372,7 +1381,7 @@ function Shell({
                               draftStore={draftStore}
                               temporaryChatEnabled={temporaryChatEnabled}
                               onTemporaryChatEnabledChange={
-                                !activeKey ? onTemporaryChatEnabledChange : undefined
+                                !chatActiveKey ? onTemporaryChatEnabledChange : undefined
                               }
                               onToggleSidebar={() => onOpenOverview()}
                               onCreateChat={
@@ -1390,7 +1399,8 @@ function Shell({
                               hideHeader={false}
                               actionsPortalTarget={topBarThreadActionsHost}
                               goalPortalTarget={topBarGoalHost}
-                              headerActive={chatVisible}
+                              headerActive={workspaceSurfaceVisible}
+                              composerActive={workspaceSurfaceVisible}
                               workspaceScope={activeWorkspaceScope}
                               workspaceDefaultScope={workspaces?.default_scope ?? null}
                               workspaceControls={workspaces?.controls ?? null}
@@ -1406,6 +1416,43 @@ function Shell({
                               onOpenSubagentChat={temporaryChatActive ? undefined : onOpenSubagentChat}
                               onSelectSession={onSelectChat}
                               skills={skills}
+                              heroScrollToTopSignal={overviewRequest.id}
+                              heroBelowComposer={workspaceSurfaceVisible && !chatActiveKey && showHeroOverview ? (
+                                <div
+                                  className={sessionsEmptyOnError ? "hidden" : "h-full w-full"}
+                                  aria-hidden={sessionsEmptyOnError || undefined}
+                                  {...(sessionsEmptyOnError ? { inert: "" } : {})}
+                                >
+                                  <Suspense fallback={<StartupShell embedded surface="overview" />}>
+                                    <MissionControlView
+                                      request={overviewRequest}
+                                      refreshAutomationCounts={refreshAutomationCounts}
+                                      intelligence={sessionIntelligence}
+                                      temporarySessions={sidebarStateLoading ? [] : temporarySessionList}
+                                      loading={sidebarStateLoading}
+                                      activeKey={chatActiveKey}
+                                      scope={overviewScope}
+                                      onScopeChange={handleOverviewScopeChange}
+                                      onSelectSession={onSelectChat}
+                                      onCloseTemporaryChat={onCloseTemporaryChat}
+                                      onSelectWorkbenchGroup={onSelectSidebarTab}
+                                      onNewChat={onNewChat}
+                                      onNewChatInProject={onNewChatInProject}
+                                      onTogglePin={onTogglePin}
+                                      onArchiveMany={onArchiveMany}
+                                      onRequestDeleteMany={(items) => { void onRequestDeleteMany(items); }}
+                                      onRequestRename={onRequestRename}
+                                      onRequestRenameProject={onRequestRenameProject}
+                                      onRequestRenameTab={onRequestRenameTab}
+                                      onCreateTab={mobileWorkbench ? undefined : (paneKey) => { void onCreateWorkbenchTab(paneKey); }}
+                                      onCreateGroup={mobileWorkbench ? undefined : onCreateWorkbenchGroup}
+                                      onAttachPanesToTab={mobileWorkbench ? undefined : onAttachPanesToTab}
+                                      onDetachPaneFromTab={mobileWorkbench ? undefined : onDetachPaneFromTab}
+                                      onDissolveTab={mobileWorkbench ? undefined : onDissolveWorkbenchTab}
+                                    />
+                                  </Suspense>
+                                </div>
+                              ) : undefined}
                             />
                           );
                         }
@@ -1450,7 +1497,7 @@ function Shell({
                             composerPortalTarget={context.composerPortalTarget}
                             composerTargetControl={context.composerTargetControl}
                             navigationFrame={context.navigationFrame}
-                            composerActive={context.active}
+                            composerActive={chatVisible && context.active}
                             onNavigationFocus={chatVisible && context.active && composerFocusTarget === pane.key ? consumeComposerFocus : undefined}
                             multiplePanes={context.multiplePanes}
                             composerInputAriaLabel={t("workbench.composerAria", {

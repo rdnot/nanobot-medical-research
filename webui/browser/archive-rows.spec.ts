@@ -48,16 +48,109 @@ test.describe("touch topic actions", () => {
   });
 });
 
+for (const touch of [false, true]) {
+  test.describe(`topic hit area (touch=${touch})`, () => {
+    test.use({ hasTouch: touch, viewport: touch ? { width: 390, height: 844 } : { width: 1440, height: 900 } });
+
+    test("scrolls only the topic rows and restores their position after drafting", async ({ page }) => {
+      await installArchiveCatalog(page, 30);
+      await page.goto("/#/overview");
+      const panel = page.getByTestId("mission-control-glass-panel");
+      const rows = page.getByTestId("mission-control-scrollport");
+      const composer = page.getByTestId("thread-composer-motion");
+      const input = composer.locator("textarea");
+      await expect(rows.getByText("Draft 20", { exact: true })).toBeAttached();
+      await page.evaluate(() => document.fonts.ready);
+      const initial = (await composer.boundingBox())!;
+      const top = (await panel.boundingBox())!.y;
+      if (touch) {
+        expect(top).toBeLessThan(initial.y);
+        expect(initial.y + initial.height).toBeGreaterThan(800);
+      } else {
+        expect(top).toBeGreaterThan(initial.y + initial.height);
+      }
+      await rows.hover({ position: { x: 20, y: 40 } });
+      await page.mouse.wheel(0, 180);
+      await expect.poll(() => rows.evaluate(el => el.scrollTop)).toBeGreaterThan(170);
+      expect((await composer.boundingBox())!.y).toBeCloseTo(initial.y);
+      expect((await panel.boundingBox())!.y).toBeCloseTo(top);
+      await input.focus();
+      if (touch) await page.setViewportSize({ width: 390, height: 440 });
+      await expect(panel).toBeVisible();
+      const send = composer.locator(".composer-primary-action");
+      await expect(send).toBeInViewport({ ratio: 1 });
+      const sendY = (await send.boundingBox())!.y;
+      await input.fill("Draft");
+      await expect(panel).toBeHidden();
+      await expect(input).toBeFocused();
+      expect((await send.boundingBox())!.y).toBeCloseTo(sendY);
+      if (touch) {
+        await input.fill("A paragraph\n".repeat(20));
+        expect((await send.boundingBox())!.y).toBeCloseTo(sendY);
+        await expect(send).toBeInViewport({ ratio: 1 });
+      }
+      await input.fill("");
+      await expect(panel).toBeVisible();
+      expect(await rows.evaluate(el => el.scrollTop)).toBeGreaterThan(170);
+      await panel.getByRole("button", { name: "Expand Topics" }).click();
+      await expect(input).toBeHidden();
+      await expect(panel).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press("Escape");
+      await expect(input).toBeVisible();
+      await input.fill("Keep this draft");
+      await expect(panel).toBeHidden();
+      await page.getByTestId("topbar-overview-button").click();
+      await panel.getByRole("button", { name: "Collapse Topics" }).click();
+      await expect(input).toHaveValue("Keep this draft");
+      await expect(input).toBeVisible();
+    });
+
+    test("the title opens or selects the topic across the full row height", async ({ page }) => {
+      await installArchiveCatalog(page);
+      await page.goto("/#/overview");
+      const row = page.locator('[data-archive-row="websocket:sample-1"]');
+      const select = page.getByRole("button", { name: "Select: Check the illustrations" });
+      const hit = (y: number) => {
+        const position = { x: 64, y };
+        return touch ? row.tap({ position }) : row.click({ position });
+      };
+      await select.click();
+      await expect(select).toHaveAttribute("aria-pressed", "true");
+      await hit((await row.boundingBox())!.height - 4);
+      await expect(select).toHaveAttribute("aria-pressed", "false");
+      await hit(4);
+      await expect(page).toHaveURL(/#\/chat\/websocket%3Asample-1$/);
+    });
+  });
+}
+
 test("a topic's hover actions take clicks where its timestamp was", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-01-01T10:14:00Z"));
   await installArchiveCatalog(page);
   await page.goto("/#/overview");
   await page.getByRole("button", { name: "Check the illustrations", exact: true }).hover();
   const actions = page.getByRole("button", { name: "Topic actions for Check the illustrations" });
-  // Once the fade finishes, the invisible timestamp must not cover the button again.
   await expect.poll(() => actions.evaluate(el => getComputedStyle(el.parentElement!).opacity)).toBe("1");
   await actions.click();
   await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+});
+
+test("Home reaches the first topic and its actions without tabbing through the composer", async ({ page }) => {
+  await installArchiveCatalog(page);
+  await page.goto("/#/overview");
+  const first = page.locator("[data-mission-session-row]").first();
+  await expect(first).toBeVisible();
+  await page.getByTestId("topbar-overview-button").press("ArrowDown");
+  await expect(first).toBeFocused();
+  await page.keyboard.press("Tab");
+  const actions = page.getByRole("button", { name: "Topic actions for Review the outline" });
+  await expect(actions).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Archive", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(actions).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(first).toBeFocused();
 });
 
 for (const reduced of [false, true]) {
@@ -77,7 +170,6 @@ for (const reduced of [false, true]) {
     })).toBe(true);
     await page.keyboard.press("Tab");
     await expect(row(1)).toBeFocused();
-    // Arm the observer before sending the key; [] is a valid sample only after removal.
     const sample = await row(1).evaluateHandle(archived => {
       const result = { moving: null as string[] | null };
       const observer = new MutationObserver(() => {
