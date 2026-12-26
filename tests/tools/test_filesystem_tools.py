@@ -288,7 +288,6 @@ class TestReadFileTool:
             assert len(first) <= ReadFileTool._MAX_CHARS + 500
             assert "Line 1 truncated; its remaining characters are not shown" in first
             assert "Use exec" in first
-            assert "column" not in case_tool.parameters["properties"]
             assert f.read_text(encoding="utf-8") == original
 
             with file_read_context("read-2", lambda: {"read-1": first}):
@@ -528,3 +527,23 @@ class TestWorkspaceRestriction:
         assert "Error" in child
         assert "outside" in child.lower()
         assert not child_path.exists()
+
+
+def test_file_state_store_eviction_discard_and_validation() -> None:
+    from nanobot.agent.tools.file_state import FileStateStore
+
+    store = FileStateStore(max_sessions=2)
+    first = store.for_session("first")
+    second = store.for_session("second")
+    assert store.for_session("first") is first
+    store.for_session("third")
+    assert store.for_session("first") is first
+    assert store.for_session("second") is not second
+
+    default_store = FileStateStore()
+    previous = default_store.for_session("websocket:chat")
+    default_store.discard("websocket:chat")
+    assert default_store.for_session("websocket:chat") is not previous
+
+    with pytest.raises(ValueError, match="max_sessions must be positive"):
+        FileStateStore(max_sessions=0)

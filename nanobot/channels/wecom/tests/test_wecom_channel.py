@@ -1,7 +1,7 @@
 import itertools
 import os
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
 
@@ -62,7 +62,8 @@ def _make_channel(
     client = _FakeWeComClient()
     channel._client = client
     if with_req_id:
-        channel._generate_req_id = lambda x: f"req_{x}"
+        ids = itertools.count(1)
+        channel._generate_req_id = lambda prefix: f"{prefix}_{next(ids)}"
     return channel, client
 
 
@@ -167,24 +168,19 @@ async def test_compaction_notice_policy() -> None:
 @pytest.mark.asyncio
 async def test_send_text_progress_proactive_and_error_propagation() -> None:
     channel, client = _make_channel(with_req_id=True)
-    channel._chat_frames["chat1"] = _FakeFrame()
-    await channel.send(OutboundMessage(channel="wecom", chat_id="chat1", content="hello"))
-    client.reply_stream.assert_called_once()
-    assert client.reply_stream.call_args[0][2] == "hello"
-
-    channel, client = _make_channel(with_req_id=True)
-    channel._chat_frames["chat1"] = _FakeFrame()
-    await channel.send(
-        OutboundMessage(
-            channel="wecom",
-            chat_id="chat1",
-            content="thinking...",
-            event=ProgressEvent(content="thinking..."),
-        )
-    )
-    client.reply_stream.assert_called_once()
-    assert client.reply_stream.call_args[0][2] == "thinking..."
-    assert client.reply_stream.call_args[1]["finish"] is False
+    frame = _FakeFrame()
+    channel._chat_frames["chat1"] = frame
+    for event in (
+        ProgressEvent(content="Checking scheduled tasks..."),
+        ProgressEvent(content='cron("list")', tool_hint=True),
+    ):
+        await channel.send(outbound_message_for_event(channel="wecom", chat_id="chat1", event=event))
+    await channel.send(OutboundMessage(channel="wecom", chat_id="chat1", content="No tasks."))
+    assert client.reply_stream.await_args_list == [
+        call(frame, "stream_1", "Checking scheduled tasks...", finish=True),
+        call(frame, "stream_2", 'cron("list")', finish=True),
+        call(frame, "stream_3", "No tasks.", finish=True),
+    ]
 
     channel, client = _make_channel()
     await channel.send(OutboundMessage(channel="wecom", chat_id="chat1", content="proactive msg"))
@@ -392,16 +388,7 @@ async def test_process_inbound_media_and_mixed_messages(tmp_path: Path) -> None:
             }),
             "file",
         )
-    msg = await channel.bus.consume_inbound()
-    assert len(msg.media) == 1
-    assert msg.media[0].endswith("report.pdf")
-    assert "[file: report.pdf]" in msg.content
-
-    sdk_dir = tmp_path / "sdk_name"
-    sdk_dir.mkdir()
-    channel, client = _make_channel(allow_from=["user1"])
-    client.download_file.return_value = (b"%PDF-1.4 fake", "real_name.pdf")
-    with patch("nanobot.channels.wecom.runtime.get_media_dir", return_value=sdk_dir):
+        client.download_file.return_value = (b"%PDF-1.4 revised", "report.pdf")
         await channel._process_message(
             _FakeFrame(body={
                 "msgid": "msg_file_2",
@@ -411,9 +398,14 @@ async def test_process_inbound_media_and_mixed_messages(tmp_path: Path) -> None:
             }),
             "file",
         )
-    msg = await channel.bus.consume_inbound()
-    assert msg.media == [str(sdk_dir / "real_name.pdf")]
-    assert "[file: real_name.pdf]" in msg.content
+    first = await channel.bus.consume_inbound()
+    second = await channel.bus.consume_inbound()
+    assert first.media == [str(file_dir / "report.pdf")]
+    assert "[file: report.pdf]" in first.content
+    assert Path(first.media[0]).read_bytes() == b"%PDF-1.4 fake"
+    assert second.media == [str(file_dir / "report_1.pdf")]
+    assert "[file: report_1.pdf]" in second.content
+    assert Path(second.media[0]).read_bytes() == b"%PDF-1.4 revised"
 
     mixed_dir = tmp_path / "mixed"
     mixed_dir.mkdir()

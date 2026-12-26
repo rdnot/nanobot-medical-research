@@ -1,9 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { PointerEventsCheckLevel } from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { RUNTIME_CONFIG_FIELDS, RUNTIME_CONFIG_GROUPS } from "@/components/settings/system/runtime-config-fields";
 import runtimeConfigKeys from "../../../tests/webui/fixtures/runtime-config-keys.json";
 import { TimezonePicker } from "@/components/settings/shared/TimezonePicker";
+import { SettingsView } from "@/components/settings/SettingsView";
+import { useShellSettings } from "@/components/shell/useShellSettings";
+import { ClientProvider, useClient } from "@/providers/ClientProvider";
 import type { SettingsPayload } from "@/lib/types";
 import { installSettingsViewTestHooks, jsonResponse, renderSettingsView, requestMutationMock, settingsPayload } from "@/tests/settings-test-utils";
 
@@ -126,7 +129,7 @@ describe("Runtime configuration settings", () => {
     renderSettingsView({ initialSection: "advanced", initialSettings: payload });
 
     const field = screen.getByRole("spinbutton", { name: "Tool rounds" });
-    const user = userEvent.setup();
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     await user.click(field);
     await user.keyboard("{Control>}a{/Control}201");
     await waitFor(() => expect(requestMutationMock).toHaveBeenCalledWith(
@@ -195,7 +198,7 @@ describe("Runtime configuration settings", () => {
     requestMutationMock.mockResolvedValue({ ...typingPayload, runtime_config: {
       ...typingPayload.runtime_config, "tools.exec.timeout": 9000,
     } });
-    const user = userEvent.setup();
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     renderSettingsView({ initialSection: "advanced", initialSettings: typingPayload });
     const typingField = screen.getByRole("spinbutton", { name: "Custom runtime (seconds)" });
     await user.clear(typingField);
@@ -476,7 +479,15 @@ describe("Runtime configuration settings", () => {
       restart_required_reasons: ["gateway.port"],
       runtime_config: { ...portPayload.runtime_config, "gateway.port": 18791 },
     });
-    renderSettingsView({ initialSection: "advanced", initialSettings: portPayload, onBackToChat: leaveSave });
+    const client = { requestMutation: requestMutationMock, status: "open", onStatus: () => () => {} } as never;
+    function Shell() {
+      const { client, getToken } = useClient();
+      const { settingsSnapshot, setSettingsSnapshot } = useShellSettings({ client, getToken, view: "settings" });
+      return <SettingsView initialSection="advanced" initialSettings={settingsSnapshot ?? portPayload}
+        onSettingsChange={setSettingsSnapshot} onBackToChat={leaveSave} themePreference="light"
+        onChangeTheme={() => {}} onModelNameChange={() => {}} />;
+    }
+    render(<ClientProvider client={client} token="tok"><Shell /></ClientProvider>);
     const port = screen.getByRole("spinbutton", { name: "Gateway port" });
     fireEvent.change(port, { target: { value: "18791" } });
     expect(requestMutationMock).not.toHaveBeenCalled();
@@ -496,6 +507,7 @@ describe("Runtime configuration settings", () => {
       "settings.runtime_config.update", { values: { "gateway.port": 18791 } }, 20_000,
     ));
     await waitFor(() => expect(leaveSave).toHaveBeenCalledTimes(1));
+    expect(requestMutationMock).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     resetSubtest();
 

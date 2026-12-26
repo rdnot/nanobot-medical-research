@@ -34,20 +34,15 @@
 }
 
 .user-message-collapsible-masked {
-  -webkit-mask-image: linear-gradient(
+  --user-message-mask: linear-gradient(
     to bottom,
     #000 0%,
     #000 calc(100% - 2.25rem),
     rgb(0 0 0 / 0.3) calc(100% - 0.625rem),
     transparent 100%
   );
-  mask-image: linear-gradient(
-    to bottom,
-    #000 0%,
-    #000 calc(100% - 2.25rem),
-    rgb(0 0 0 / 0.3) calc(100% - 0.625rem),
-    transparent 100%
-  );
+  -webkit-mask-image: var(--user-message-mask);
+  mask-image: var(--user-message-mask);
 }
 
 .user-message-toggle {
@@ -336,6 +331,17 @@ html[data-custom-background] .user-message-toggle:not([data-temporary="true"]) {
 }
 
 .user-message-sending-indicator {
+  position: absolute;
+  top: calc(
+    var(--message-text-inset, 0px) +
+    (var(--text-reading-size, 0.9375rem) * var(--reading-line-height, 1.65) - var(--message-block-control-size, 1.75rem)) / 2
+  );
+  right: calc(100% + 0.25rem);
+  display: inline-flex;
+  width: var(--message-block-action-width, 1.75rem);
+  height: var(--message-block-control-size, 1.75rem);
+  align-items: center;
+  justify-content: center;
   opacity: 0;
   animation: pending-edge-fade-in 180ms ease-out 180ms forwards;
 }

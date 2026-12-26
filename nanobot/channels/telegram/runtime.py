@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Literal, TypeAlias, TypeVar, cast
 from urllib.parse import urlparse
 
+import httpx
 from pydantic import Field, field_validator, model_validator
 from telegram import (
     Bot,
@@ -26,7 +27,17 @@ from telegram import (
     Update,
     User,
 )
-from telegram.error import BadRequest, InvalidToken, NetworkError, RetryAfter, TimedOut
+from telegram.error import (
+    BadRequest,
+    ChatMigrated,
+    EndPointNotFound,
+    Forbidden,
+    InvalidToken,
+    NetworkError,
+    RetryAfter,
+    TelegramError,
+    TimedOut,
+)
 from telegram.ext import Application, CallbackQueryHandler, ContextTypes, MessageHandler, filters
 from telegram.request import BaseRequest, HTTPXRequest
 
@@ -442,6 +453,11 @@ class _StreamBuf:
 class _HintBatch:
     message_id: int | None
     text: str
+
+
+@dataclass
+class _ScheduledSend:
+    sent_any: bool = False
 
 
 @dataclass
@@ -962,6 +978,7 @@ class TelegramChannel(BaseChannel):
         reply_markup: InlineKeyboardMarkup | None = None,
         *,
         silent: bool = False,
+        scheduled: _ScheduledSend | None = None,
     ) -> bool:
         if not self._app:
             return False
@@ -991,17 +1008,17 @@ class TelegramChannel(BaseChannel):
             payload["reply_markup"] = reply_markup
 
         try:
-            await self._call_with_retry(
-                self._app.bot.do_api_request,
-                "sendRichMessage",
-                api_kwargs=payload,
+            await self._call_api(
+                scheduled, self._app.bot.do_api_request, "sendRichMessage", api_kwargs=payload,
             )
             return True
-        except BadRequest as exc:
+        except (BadRequest, EndPointNotFound) as exc:
             if not self._mark_rich_unavailable(exc, "sendRichMessage"):
                 self.logger.debug("sendRichMessage rejected: {}", exc)
             return False
         except Exception as exc:
+            if scheduled is not None:
+                raise
             if self._mark_rich_unavailable(exc, "sendRichMessage"):
                 return False
             err_str = str(exc).lower()
@@ -1138,6 +1155,20 @@ class TelegramChannel(BaseChannel):
             pending[key] = _HintBatch(message_id, text)
 
     async def send(self, msg: OutboundMessage) -> None:
+        scheduled = _ScheduledSend() if msg.delivery_id is not None else None
+        try:
+            await self._send(msg, scheduled)
+        except TelegramError as exc:
+            # The outbox replays the entire message, including any successful prefix.
+            if scheduled is None or scheduled.sent_any:
+                raise
+            if isinstance(exc, (BadRequest, Forbidden, InvalidToken, ChatMigrated, RetryAfter)):
+                raise DeliveryRejectedError("Telegram rejected the scheduled message") from exc
+            if isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)):
+                raise ChannelNotReadyError("Telegram request not submitted") from exc
+            raise
+
+    async def _send(self, msg: OutboundMessage, scheduled: _ScheduledSend | None) -> None:
         if isinstance(msg.event, ContextCompactionEvent) and not (
             msg.event.notify or self.show_compaction_notices
         ):
@@ -1217,8 +1248,8 @@ class TelegramChannel(BaseChannel):
                     ok, error = validate_url_target(media_path)
                     if not ok:
                         raise ValueError(f"unsafe media URL: {error}")
-                    await self._call_with_retry(
-                        sender,
+                    await self._call_api(
+                        scheduled, sender,
                         chat_id=chat_id,
                         **{param: media_path},
                         reply_parameters=reply_params,
@@ -1230,15 +1261,17 @@ class TelegramChannel(BaseChannel):
                 media_bytes = Path(media_path).read_bytes()
                 filename = Path(media_path).name
                 send_kwargs = {param: media_bytes, "filename": filename}
-                await self._call_with_retry(
-                    sender,
+                await self._call_api(
+                    scheduled, sender,
                     chat_id=chat_id,
                     reply_parameters=reply_params,
                     **thread_kwargs,
                     **extra,
                     **send_kwargs,
                 )
-            except Exception:
+            except Exception as exc:
+                if scheduled is not None and isinstance(exc, TelegramError):
+                    raise
                 filename = media_path.rsplit("/", 1)[-1]
                 self.logger.exception("Failed to send media {}", media_path)
                 await app.bot.send_message(
@@ -1248,6 +1281,8 @@ class TelegramChannel(BaseChannel):
                     reply_parameters=reply_params,
                     **thread_kwargs,
                 )
+                if scheduled is not None:
+                    scheduled.sent_any = True
 
         if msg.content and msg.content != "[empty message]":
             render_as_blockquote = bool(progress_event and progress_event.tool_hint)
@@ -1266,6 +1301,7 @@ class TelegramChannel(BaseChannel):
             ):
                 rich_ok = await self._try_send_rich(
                     chat_id, text, reply_params, thread_kwargs, reply_markup, silent=progress_event is not None,
+                    scheduled=scheduled,
                 )
                 if rich_ok:
                     return
@@ -1278,19 +1314,28 @@ class TelegramChannel(BaseChannel):
                     render_as_blockquote=render_as_blockquote,
                     silent=progress_event is not None,
                     reply_markup=reply_markup if is_last else None,
+                    scheduled=scheduled,
                 )
 
-    async def _call_with_retry(
+    async def _call_with_retry(self, fn: Callable[..., Awaitable[_T]], *args: Any, **kwargs: Any) -> _T:
+        return await self._call_api(None, fn, *args, **kwargs)
+
+    async def _call_api(
         self,
+        scheduled: _ScheduledSend | None,
         fn: Callable[..., Awaitable[_T]],
+        /,
         *args: Any,
         **kwargs: Any,
     ) -> _T:
         for attempt in range(1, _SEND_MAX_RETRIES + 1):
             try:
-                return await fn(*args, **kwargs)
+                result = await fn(*args, **kwargs)
+                if scheduled is not None:
+                    scheduled.sent_any = True
+                return result
             except TimedOut:
-                if attempt == _SEND_MAX_RETRIES:
+                if scheduled is not None or attempt == _SEND_MAX_RETRIES:
                     raise
                 delay = _SEND_RETRY_BASE_DELAY * (2 ** (attempt - 1))
                 self.logger.warning(
@@ -1324,6 +1369,7 @@ class TelegramChannel(BaseChannel):
         reply_markup: InlineKeyboardMarkup | None = None,
         *,
         silent: bool = False,
+        scheduled: _ScheduledSend | None = None,
     ) -> None:
         app = self._require_app()
         options: dict[str, Any] = dict(thread_kwargs or {})
@@ -1331,8 +1377,8 @@ class TelegramChannel(BaseChannel):
             options["disable_notification"] = True
         try:
             html = _tool_hint_to_telegram_blockquote(text) if render_as_blockquote else _markdown_to_telegram_html(text)
-            await self._call_with_retry(
-                app.bot.send_message,
+            await self._call_api(
+                scheduled, app.bot.send_message,
                 chat_id=chat_id, text=html, parse_mode="HTML",
                 reply_parameters=reply_params,
                 reply_markup=reply_markup,
@@ -1342,8 +1388,8 @@ class TelegramChannel(BaseChannel):
             # Plain-text fallback after a timeout could duplicate an accepted message (#3050).
             self.logger.warning("HTML parse failed, falling back to plain text: {}", e)
             try:
-                await self._call_with_retry(
-                    app.bot.send_message,
+                await self._call_api(
+                    scheduled, app.bot.send_message,
                     chat_id=chat_id,
                     text=text,
                     reply_parameters=reply_params,
@@ -1414,30 +1460,30 @@ class TelegramChannel(BaseChannel):
             return
         meta = metadata or {}
         int_chat_id = int(chat_id)
+        thread_id = meta.get("message_thread_id")
+        if thread_id is None and meta.get("message_id"):
+            with suppress(ValueError, TypeError):
+                thread_id = self._message_threads.get((chat_id, int(meta["message_id"])))
         if delta.strip() or (stream_end and not resuming and not merge_next):
-            thread_id = meta.get("message_thread_id")
-            if thread_id is None and meta.get("message_id"):
-                with suppress(ValueError, TypeError):
-                    thread_id = self._message_threads.get((chat_id, int(meta["message_id"])))
             await self._flush_tool_hints((int_chat_id, thread_id))
 
         if stream_end and merge_next:
             if not delta:
                 return
             stream_end = False
+
+        stream_key = f"{chat_id}:topic:{thread_id}" if thread_id is not None else chat_id
+        thread_kwargs = {"message_thread_id": thread_id} if thread_id is not None else {}
+        buf = self._stream_bufs.get(stream_key)
+        if buf is not None and stream_id is not None and buf.stream_id not in (None, stream_id):
+            buf = None
         if stream_end:
-            buf = self._stream_bufs.get(chat_id)
             if not buf or not buf.text or (buf.message_id is None and buf.draft_id is None):
-                return
-            if stream_id is not None and buf.stream_id is not None and buf.stream_id != stream_id:
                 return
             self._stop_typing(chat_id)
             if reply_to_message_id := meta.get("message_id"):
                 with suppress(ValueError):
                     await self._remove_reaction(chat_id, int(reply_to_message_id))
-            thread_kwargs: dict[str, int] = {}
-            if message_thread_id := meta.get("message_thread_id"):
-                thread_kwargs["message_thread_id"] = message_thread_id
             raw_text = buf.text
 
             if buf.draft_id is not None:
@@ -1459,7 +1505,7 @@ class TelegramChannel(BaseChannel):
                         )
                         buf.text = "\n".join(legacy_chunks[legacy_index + 1:])
                     break
-                self._stream_bufs.pop(chat_id, None)
+                self._stream_bufs.pop(stream_key, None)
                 return
 
             html_chunks = _split_telegram_markdown_html(raw_text, TELEGRAM_HTML_MAX_LEN)
@@ -1474,7 +1520,7 @@ class TelegramChannel(BaseChannel):
             except BadRequest as e:
                 if self._is_not_modified_error(e):
                     self.logger.debug("Final stream edit already applied for {}", chat_id)
-                    self._stream_bufs.pop(chat_id, None)
+                    self._stream_bufs.pop(stream_key, None)
                     return
                 self.logger.debug("Final stream edit failed (HTML), trying plain: {}", e)
                 primary_plain = (
@@ -1508,17 +1554,12 @@ class TelegramChannel(BaseChannel):
                         extra_html_chunk,
                         thread_kwargs=thread_kwargs,
                     )
-            self._stream_bufs.pop(chat_id, None)
+            self._stream_bufs.pop(stream_key, None)
             return
 
-        buf = self._stream_bufs.get(chat_id)
-        if buf is None or (
-            stream_id is not None
-            and buf.stream_id is not None
-            and buf.stream_id != stream_id
-        ):
+        if buf is None:
             buf = _StreamBuf(stream_id=stream_id)
-            self._stream_bufs[chat_id] = buf
+            self._stream_bufs[stream_key] = buf
         elif buf.stream_id is None:
             buf.stream_id = stream_id
         buf.text += delta
@@ -1527,9 +1568,6 @@ class TelegramChannel(BaseChannel):
             return
 
         now = time.monotonic()
-        stream_thread_kwargs: dict[str, int] = {}
-        if message_thread_id := meta.get("message_thread_id"):
-            stream_thread_kwargs["message_thread_id"] = message_thread_id
         # Telegram supports sendRichMessageDraft only in private chats.
         rich_draft_allowed = (
             self._rich_streaming_enabled() and meta.get("is_group") is False
@@ -1542,13 +1580,11 @@ class TelegramChannel(BaseChannel):
                         int_chat_id,
                         buf.draft_id,
                         buf.text,
-                        stream_thread_kwargs,
+                        thread_kwargs,
                     ):
                         buf.draft_id = None
                 if buf.draft_id is None:
-                    await self._start_legacy_stream(
-                        int_chat_id, buf, stream_thread_kwargs,
-                    )
+                    await self._start_legacy_stream(int_chat_id, buf, thread_kwargs)
                 buf.last_edit = now
             except Exception as e:
                 self.logger.warning("Stream initial send failed: {}", e)
@@ -1564,9 +1600,7 @@ class TelegramChannel(BaseChannel):
             overflow_limit = TELEGRAM_RICH_MAX_LEN if buf.draft_id is not None else TELEGRAM_MAX_MESSAGE_LEN
             if len(buf.text) > overflow_limit:
                 try:
-                    await self._flush_stream_overflow(
-                        int_chat_id, buf, stream_thread_kwargs,
-                    )
+                    await self._flush_stream_overflow(int_chat_id, buf, thread_kwargs)
                 except (NetworkError, RetryAfter) as exc:
                     self.logger.warning(
                         "Stream overflow flush paused with unsent content: {}", exc
@@ -1580,13 +1614,11 @@ class TelegramChannel(BaseChannel):
                         int_chat_id,
                         buf.draft_id,
                         buf.text,
-                        stream_thread_kwargs,
+                        thread_kwargs,
                     ):
                         buf.last_edit = now
                         return
-                    await self._start_legacy_stream(
-                        int_chat_id, buf, stream_thread_kwargs,
-                    )
+                    await self._start_legacy_stream(int_chat_id, buf, thread_kwargs)
                     buf.last_edit = now
                     return
                 preview = _strip_md_block(buf.text)
