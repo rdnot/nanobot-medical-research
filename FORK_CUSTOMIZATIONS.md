@@ -195,21 +195,25 @@ is marked `# UPSTREAM` where that helps during merges.
   `webui/src/tests/fork-tools-summary.test.tsx`,
   `tui/src/client/fork-tools-summary.test.ts`, `tui/src/app/fork-tools-summary.test.ts`.
 - Adapted upstream tests: `tests/tools/test_web_fetch_security.py` (curl_cffi tier pinned
-  to unavailable; upstream redirect/SSRF tests restored), `test_web_fetch_jina_privacy.py`,
-  `test_web_fetch_url_sanitization.py`, `test_private_tool_logging.py`,
-  `test_tool_descriptions.py`, `test_filesystem_tools.py`, `test_read_enhancements.py`,
+  to unavailable; upstream redirect/SSRF tests restored; upstream folded the Jina-privacy and
+  URL-sanitization tests into it in Dec 2026), `test_private_tool_logging.py`,
+  `test_tool_registry.py` (tool descriptions, ex-`test_tool_descriptions.py`),
+  `tests/command/test_router_dispatchable.py` (help lists the 3 fork commands, ex-`test_command_results.py`),
+  `tests/tools/test_message_tool.py` / `test_image_generation_tool.py` (skip `_tools_summary`),
+  `tests/command/test_compact_command.py` (payload sized from the fork's 400K result cap),
+  `test_filesystem_tools.py`, `test_read_enhancements.py`,
   retry-count tests (`tests/providers/test_provider_retry.py`,
   `tests/agent/test_runner_fallback.py` — jitter bounds asserted against the fork ladder), WebUI settings tests (`use_jina_reader` default),
   outbound collectors that skip `_tools_summary` (`tests/cron/test_cron_reply_contract.py`,
-  `tests/webui/test_automation_chat_binding.py`), and in `test_web_fetch_security.py` /
-  `test_web_fetch_jina_privacy.py` the asserts that counted upstream's preflight + readability double
+  `tests/webui/test_automation_chat_binding.py`), and in `test_web_fetch_security.py`
+  the asserts that counted upstream's preflight + readability double
   fetch (one request chain on the fork), `finalUrl`, image MIME params (dropped) and the removed
   `_extract_readable_html` (fork patches `_html_to_text`); Jina privacy tests enable
   `use_jina_reader` to exercise the verified-chain gate. `test_web_fetch_accepts_json_integer_character_limit`
   is skipped (fork keeps `maxChars` out of the schema).
 - Force-final notice adaptations: `tests/agent/test_loop_iteration_limit.py` (the scripted model
   skips the hidden `_FORCE_FINAL_PROMPT` so it still reaches the iteration limit).
-- Read-cap adaptation: `tests/agent/test_dream_run.py::test_one_dream_reads_full_pages_and_defers_new_history`
+- Read-cap adaptation: `tests/agent/test_dream.py::test_one_dream_reads_full_pages_and_defers_new_history`
   pins `ReadFileTool._MAX_CHARS` to upstream's 128K (its page split assumes it; fork reads 768K).
   (`tests/test_openai_api_sessions.py` left with upstream's removal of the standalone API server.)
 - Result-cap adaptation: `tests/agent/test_runner_persistence.py::test_runner_persists_large_results_skips_read_file_and_handles_failure`
@@ -232,6 +236,10 @@ When merging upstream changes:
 3. `ruff check nanobot/`, `basedpyright`, `pytest` (fork tests above must stay green).
 4. Push `main`, then `git checkout scrapling && git merge main` and repeat step 3
    (only `web.py` should conflict).
+
+## Last verified
+Dec 26 2026 — merged upstream `6847c70b0` (83 commits: WebUI application-state split, desktop hosts,
+test-consolidation wave). All fork tests, verify scripts, ruff, basedpyright, WebUI/TUI suites green.
 
 ## Related Skill
 - `nanobot-fork-upstream-merge` - Complete guide to merging upstream changes while preserving these customizations
