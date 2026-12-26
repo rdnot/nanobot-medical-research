@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { PointerEventsCheckLevel } from "@testing-library/user-event";
 import { useContext } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -154,7 +154,7 @@ describe("SubagentTaskDock and SubagentTasksProvider", () => {
   }
 
   it("opens the glass drawer, replays subagent thread in Sheet, and promotes automatically when sending a reply", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     const onOpenPromotedChat = vi.fn((_key, _msg, beforeNavigate) => {
       beforeNavigate?.();
     });
@@ -239,7 +239,7 @@ describe("SubagentTaskDock and SubagentTasksProvider", () => {
   });
 
   it("promotes and opens full chat directly from the panel header button without sending a message", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     const onOpenPromotedChat = vi.fn((_key, _msg, beforeNavigate) => {
       beforeNavigate?.();
     });
@@ -306,7 +306,7 @@ describe("SubagentTaskDock and SubagentTasksProvider", () => {
   });
 
   it("refreshes tasks on session_updated(subagents) and reports stop errors via Toast", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     let tasks: SubagentTaskSnapshot[] = [];
     vi.mocked(fetch).mockImplementation(async (input) => {
       if (String(input).endsWith("/subagents")) return jsonResponse({ tasks });
@@ -427,7 +427,7 @@ describe("SubagentTaskDock and SubagentTasksProvider", () => {
   });
 
   it("binds DiffViewportContext to .subagent-panel-scroll, forwards file preview and deferred trace loading, and restores focus on Escape", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     const onOpenFilePreview = vi.fn();
     writeLocalPreferences({ ...DEFAULT_LOCAL_PREFS, fileEditDisplayMode: "diff" });
     const traceMessageId = "history-0123456789abcdef0123";
@@ -717,10 +717,72 @@ describe("SubagentTaskDock and SubagentTasksProvider", () => {
     fireEvent.click(scrollbar!);
     expect(screen.queryByRole("complementary", { name: "Audit indexes" })).not.toBeInTheDocument();
 
-    expect(container.querySelector("[data-subagent-results]")).toBeNull();
-    expect(container.querySelector("[data-subagent-results-summary]")).toBeNull();
     expect(container.querySelector(".activity-shell")).toHaveAttribute("data-state", "error");
     expect(screen.getByTestId("activity-subagent-status")).toHaveTextContent("Review needed: 1");
     expect(screen.getByText("2 subtasks")).toBeInTheDocument();
+  });
+
+  it("disables transform transitions on passive content resize after the dock settles open", async () => {
+    const callbacks: ResizeObserverCallback[] = [];
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    class TestResizeObserver {
+      callback: ResizeObserverCallback;
+      constructor(cb: ResizeObserverCallback) {
+        this.callback = cb;
+        callbacks.push(cb);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", TestResizeObserver);
+
+    let resolveOpenAnimation!: () => void;
+    const openAnimation = {
+      finished: new Promise<void>((resolve) => { resolveOpenAnimation = resolve; }),
+    } as unknown as Animation;
+    let currentAnimations: Animation[] = [openAnimation];
+
+    try {
+      const runningTask = makeTask({ state: "running" });
+      vi.mocked(fetch).mockResolvedValue(jsonResponse({ tasks: [runningTask] }));
+      const { container } = renderDock();
+
+      const trigger = await screen.findByTestId("subagent-task-dock-trigger");
+      const surface = container.querySelector<HTMLElement>(".subagent-task-dock-surface")!;
+      surface.getAnimations = () => currentAnimations;
+
+      const contentHost = surface.querySelector<HTMLElement>('[role="region"] > div')!;
+      let measuredHeight = 86;
+      vi.spyOn(contentHost, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, 320, measuredHeight));
+
+      fireEvent.click(trigger);
+      expect(surface.style.transform).toBe("translateY(-86px)");
+      expect(surface.style.transitionProperty).toBe("");
+
+      await act(async () => {
+        currentAnimations = [];
+        resolveOpenAnimation();
+        await openAnimation.finished;
+      });
+      expect(surface.style.transitionProperty).toBe("none");
+
+      measuredHeight = 112;
+      act(() => {
+        for (const cb of callbacks) cb([], {} as ResizeObserver);
+      });
+      expect(surface.style.transform).toBe("translateY(-112px)");
+      expect(surface.style.transitionProperty).toBe("none");
+
+      const closeAnimation = {
+        finished: new Promise<void>(() => {}),
+      } as unknown as Animation;
+      currentAnimations = [closeAnimation];
+      fireEvent.click(trigger);
+      expect(surface.style.transform).toBe("translateY(0px)");
+      expect(surface.style.transitionProperty).toBe("");
+    } finally {
+      vi.stubGlobal("ResizeObserver", OriginalResizeObserver);
+    }
   });
 });

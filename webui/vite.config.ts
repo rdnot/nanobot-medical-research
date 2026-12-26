@@ -155,7 +155,7 @@ function guardWebuiChunkBoundaries(): Plugin {
 
 const PIERRE_WORKER_MODULES = "/node_modules/@pierre/diffs/dist/worker/";
 
-function specializePierreDiffWorker(): Plugin {
+export function specializePierreDiffWorker(): Plugin {
   return {
     name: "nanobot-specialize-pierre-diff-worker",
     enforce: "pre",
@@ -273,7 +273,7 @@ function scanChannelLocaleFiles(repoRoot: string): {
   };
 }
 
-function channelLocaleBundles(repoRoot: string): Plugin {
+export function channelLocaleBundles(repoRoot: string): Plugin {
   return {
     name: "nanobot-channel-locale-bundles",
     resolveId(id) {
@@ -308,7 +308,7 @@ function channelLocaleBundles(repoRoot: string): Plugin {
   };
 }
 
-function commandPaletteLocaleBundles(repoRoot: string): Plugin {
+export function commandPaletteLocaleBundles(repoRoot: string): Plugin {
   const palettePath = path.resolve(repoRoot, "nanobot/command/locales/palette.json");
   const readPalette = (): Record<string, Record<string, string>> =>
     JSON.parse(readFileSync(palettePath, "utf8")) as Record<string, Record<string, string>>;
@@ -351,10 +351,14 @@ function commandPaletteLocaleBundles(repoRoot: string): Plugin {
 }
 
 export function webuiManualChunk(id: string): string | undefined {
-  const virtualChannelLocale = /^\0virtual:nanobot-channel-locales\/([^/]+)$/.exec(id)?.[1];
-  if (virtualChannelLocale) return `locale-${virtualChannelLocale}`;
-  const virtualCommandPaletteLocale = /^\0virtual:nanobot-command-palette\/([^/]+)$/.exec(id)?.[1];
-  if (virtualCommandPaletteLocale) return `locale-${virtualCommandPaletteLocale}`;
+  if (id.startsWith(RESOLVED_CHANNEL_LOCALE_BUNDLE_PREFIX)) {
+    const locale = id.slice(RESOLVED_CHANNEL_LOCALE_BUNDLE_PREFIX.length);
+    if (locale && !locale.includes("/")) return `locale-${locale}`;
+  }
+  if (id.startsWith(RESOLVED_COMMAND_PALETTE_BUNDLE_PREFIX)) {
+    const locale = id.slice(RESOLVED_COMMAND_PALETTE_BUNDLE_PREFIX.length);
+    if (locale && !locale.includes("/")) return `locale-${locale}`;
+  }
   const locale = /\/webui\/locales\/([^/]+)\.json$/.exec(id)?.[1]
     ?? /\/src\/i18n\/locales\/([^/]+)\/common\.json$/.exec(id)?.[1];
   if (locale) return `locale-${locale}`;
@@ -470,7 +474,7 @@ export default defineConfig(({ mode }) => {
         provider: "v8",
         // With external sources, V8 matches absolute paths rather than paths relative to webui.
         allowExternal: true,
-        include: ["**/webui/src/**/*.{ts,tsx}", "**/packages/client-core/**/*.ts"],
+        include: ["**/webui/src/**/*.{ts,tsx}", "**/packages/client-core/**/*.ts", "**/packages/client-events/**/*.ts"],
         exclude: ["**/webui/src/tests/**", "**/webui/src/dev/**", "**/*.d.ts"],
         reporter: ["text", "json-summary"],
         thresholds: {

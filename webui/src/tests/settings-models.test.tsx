@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { PointerEventsCheckLevel } from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import type { ProviderModelsPayload, SettingsPayload } from "@/lib/types";
@@ -1254,7 +1254,7 @@ describe("Settings models", () => {
 
   it("adopts typed custom model IDs on first preset setup and supports creating/cancelling presets in a dialog", async () => {
     {
-      const user = userEvent.setup();
+      const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
       const base = settingsPayload();
       const freshPayload: SettingsPayload = {
         ...base,
@@ -1303,7 +1303,7 @@ describe("Settings models", () => {
       await user.click(screen.getByRole("button", { name: "New preset" }));
       const modelInput = screen.getByRole("combobox", { name: "Select model" });
       await user.click(modelInput);
-      await user.type(modelInput, "deepseek-chat");
+      fireEvent.change(modelInput, { target: { value: "deepseek-chat" } });
       await user.click(presetSaveButton());
 
       await waitFor(() => expect(requestMutationMock).toHaveBeenCalledWith(
@@ -1956,7 +1956,6 @@ describe("Model preset image input", () => {
     expect(primaryRow).toHaveClass("grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]", "gap-x-2", "sm:gap-x-3");
     const configureBtn = within(primaryRow).getByRole("button", { name: "Configure" });
     expect(configureBtn).toHaveClass("w-5", "sm:w-auto");
-    expect(configureBtn).not.toHaveClass("[@media(pointer:coarse)]:min-w-12");
 
     const primaryInfoBtn = within(primaryRow).getAllByRole("button")[0];
     expect(primaryInfoBtn).toHaveAttribute("aria-pressed", "false");

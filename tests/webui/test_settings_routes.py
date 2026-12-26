@@ -980,6 +980,11 @@ async def test_version_check_route_contract_auth_channel_status_and_owner(
         }}
         with monkeypatch.context() as mp:
             mp.setattr("nanobot.webui.settings_routes.check_for_update", AsyncMock(return_value=result))
+            mp.setattr(
+                settings_system,
+                "inspect_update_installation",
+                MagicMock(return_value=SimpleNamespace(owner="pip", records={})),
+            )
             request = SimpleNamespace(path="/api/settings/version-check", headers=Headers())
             router = _router()
             assert (await router.dispatch(None, request, request.path)).status_code == 409, state
@@ -1335,7 +1340,7 @@ async def test_single_source_route_registries_and_native_json_mutations(tmp_path
             assert gateway.http._is_webui_mutation_path(path) is True
         for op in _REMOTE_MUTATION_ACTIONS:
             assert gateway.http._is_webui_mutation_path(f"/api/remote-instances/{op}") is True
-        for unknown_action in ("remote.nonexistent", "automation.nonexistent", "recovery.nonexistent", "star_prompt.nonexistent"):
+        for unknown_action in ("settings.nonexistent", "remote.nonexistent", "automation.nonexistent", "recovery.nonexistent", "star_prompt.nonexistent"):
             res = await gateway.http.dispatch_webui_mutation(None, unknown_action, {})
             assert res.status_code == 404, unknown_action
 

@@ -83,6 +83,7 @@ _MAX_TRANSCRIPT_PAGE_LIMIT = 1000
 _MAX_TRANSCRIPT_PAGE_RECORDS = 4_000
 _MAX_TRANSCRIPT_PAGE_BYTES = 20 * 1024 * 1024
 _MAX_INLINE_TRACE_DETAIL_BYTES = 32 * 1024
+_MAX_TURN_SEQUENCES = 1024
 _WEBUI_TURN_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _TURN_DISPLAY_EVENTS: frozenset[str] = frozenset({
     "reasoning_delta",
@@ -142,6 +143,11 @@ def rewrite_local_markdown_images(
     media_dir: Path | None = None,
 ) -> str:
     def resolve_url(raw_url: str) -> str | None:
+        scheme, _, target = raw_url.partition(":")
+        if scheme.lower() == "sandbox":
+            if target.startswith("//") or not Path(target).is_absolute():
+                return None
+            raw_url = target
         resolved = local_media_path(raw_url, workspace_path, media_dir, video=True)
         if resolved is None:
             return None
@@ -245,7 +251,7 @@ class WebUITranscriptRecorder:
     def __init__(self, sessions: SessionManager | None, log: Any = logger) -> None:
         self.sessions = sessions
         self._log = log
-        self._turn_sequences: dict[tuple[str, str], int] = {}
+        self._turn_sequences: OrderedDict[tuple[str, str], int] = OrderedDict()
 
     def client_turn_metadata(self, value: Any) -> dict[str, str]:
         return {WEBUI_TURN_METADATA_KEY: normalize_webui_turn_id(value)}
@@ -353,10 +359,18 @@ class WebUITranscriptRecorder:
             return False
         return valid
 
+    def discard(self, chat_id: str) -> None:
+        for key in tuple(self._turn_sequences):
+            if key[0] == chat_id:
+                self._turn_sequences.pop(key, None)
+
     def _next_turn_seq(self, chat_id: str, turn_id: str) -> int:
         key = (chat_id, turn_id)
         sequence = self._turn_sequences.get(key, 0) + 1
         self._turn_sequences[key] = sequence
+        self._turn_sequences.move_to_end(key)
+        while len(self._turn_sequences) > _MAX_TURN_SEQUENCES:
+            self._turn_sequences.popitem(last=False)
         return sequence
 
     def _annotate_turn(

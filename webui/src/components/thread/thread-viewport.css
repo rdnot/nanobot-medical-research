@@ -107,7 +107,9 @@
       transparent 100%
     );
   }
-  :where(:has(> [data-workspace-topbar][data-topbar-overlay])) .thread-message-viewport {
+  /* Match from the header into the following stage, not back up from
+     every new Markdown node to the common ancestor of all panes. */
+  :where([data-workspace-shell] > [data-workspace-topbar][data-topbar-overlay] ~ *) .thread-message-viewport {
     --thread-top-clearance: 2px;
     --thread-top-fade-height: 12px;
   }
@@ -116,7 +118,7 @@
       --thread-top-clearance: 6px;
       --thread-top-fade-height: 22px;
     }
-    :where(:has(> [data-workspace-topbar][data-topbar-overlay])) .thread-message-viewport {
+    :where([data-workspace-shell] > [data-workspace-topbar][data-topbar-overlay] ~ *) .thread-message-viewport {
       --thread-top-clearance: 3px;
       --thread-top-fade-height: 14px;
     }
@@ -128,13 +130,13 @@
     --thread-prompt-top-inset: var(--thread-title-inset, 3rem);
   }
   @media (hover: hover) and (pointer: fine) {
-    :where(:has(> [data-topbar-overlay] .session-crumb-region)) {
+    :where([data-workspace-shell]:has(> [data-topbar-overlay] > .session-crumb-region)) {
       --thread-title-inset: 1rem;
     }
   }
   .thread-message-viewport[data-topbar-overlap],
-  :where(:has(> [data-topbar-overlay] .goal-island-position)) .thread-message-viewport,
-  :where(.thread-conversation:has(.thread-header-with-goal)) .thread-message-viewport {
+  :where([data-workspace-shell] > [data-topbar-overlay]:has(.goal-island-position) ~ *) .thread-message-viewport,
+  :where(.thread-conversation > .thread-header-with-goal ~ *) .thread-message-viewport {
     --thread-prompt-top-inset: 3rem;
   }
   @container thread-viewport (max-width: 48rem) {
@@ -222,8 +224,40 @@
   }
 }
 
-.thread-message-row[data-search-hit-id] {
-  outline: 2px solid hsl(var(--ring));
+.search-hit-content {
+  margin-inline: -12px;
+  padding-inline: 12px;
+  border-radius: var(--radius-control);
+  background-color: hsl(var(--ring) / 0.08);
+  animation: search-hit-fade 2.5s ease-out forwards;
+}
+
+:where(:root:not([data-focus-modality="pointer"])) .thread-message-row[data-search-hit-id]:focus-visible {
+  outline: none;
+}
+
+:where(:root:not([data-focus-modality="pointer"])) .thread-message-row:focus-visible > .search-hit-content {
+  outline: 2px solid hsl(var(--ring) / 0.5);
   outline-offset: 2px;
-  border-radius: var(--radius);
+}
+
+@keyframes search-hit-fade {
+  from {
+    background-color: hsl(var(--ring) / 0.08);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .search-hit-content {
+    animation: none;
+  }
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  .thread-message-row:focus-visible > .search-hit-content {
+    outline-color: Highlight;
+  }
 }

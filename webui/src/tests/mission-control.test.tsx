@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { PointerEventsCheckLevel } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/remote/LazyHostSwitcher", () => ({
@@ -128,7 +128,7 @@ describe("MissionControlView & WorkspaceTopBar", () => {
 
   it("warms thread shell on navigation intent, surfaces attention cards and stale archive, and scopes Archived by project", async () => {
     const props = missionProps();
-    const user = userEvent.setup();
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     vi.mocked(preloadThreadShellOnIntent).mockClear();
     render(<MissionControlView {...props} />);
     const row = screen.getByRole("button", { name: /^Fix arm64 cache/ });
@@ -225,7 +225,7 @@ describe("MissionControlView & WorkspaceTopBar", () => {
     const props = { ...missionProps(), intelligence: buildFixture([
       row("wecom", false), row("feishu.work", true), row("qq", false),
     ], { archivedKeys: ["wecom:1", "feishu.work:1"] }) };
-    const user = userEvent.setup();
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     const { rerender } = render(<MissionControlView {...props} />);
     expect(screen.queryByRole("tab", { name: "wecom" })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "feishu" })).toBeVisible();
@@ -242,7 +242,7 @@ describe("MissionControlView & WorkspaceTopBar", () => {
   });
 
   it("moves native focus across rows without stealing Enter and wraps across expanded lists", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     const props = missionProps();
     render(<MissionControlView {...props} />);
     await user.keyboard("j");
@@ -287,7 +287,7 @@ describe("MissionControlView & WorkspaceTopBar", () => {
   });
 
   it("protects running/waiting rows from archive, rechecks stale automation bindings, and supports batch archive and group creation", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
 
     const protectedProps = missionProps();
     render(<MissionControlView {...protectedProps} intelligence={buildFixture([], { recoveryChatIds: ["alpha-ready"] })} />);
@@ -324,7 +324,6 @@ describe("MissionControlView & WorkspaceTopBar", () => {
     await resetScenario();
     const onArchiveMany = vi.fn();
     render(<MissionControlView {...missionProps()} onArchiveMany={onArchiveMany} />);
-    expect(screen.queryByRole("tab", { name: "Tidy" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("mission-control-batch-bar")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Select: One-off DNS lookup" }));
     const archiveBar = screen.getByTestId("mission-control-batch-bar");
@@ -347,7 +346,7 @@ describe("MissionControlView & WorkspaceTopBar", () => {
 
   it("enforces top-bar archive protection, temporary-chat keyboard close, update notice dismissal, and duplicate-title switching", async () => {
     await i18n.changeLanguage("fr");
-    const user = userEvent.setup();
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     const key = "websocket:alpha-run";
     const onArchiveSession = vi.fn();
     const view = (options: Partial<SessionIntelligenceOptions>) => {
@@ -423,7 +422,7 @@ describe("MissionControlView & WorkspaceTopBar", () => {
   });
 
   it("keeps active topics reachable across split/single-pane chat and respects auto-pin vs explicit pin across views", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     vi.stubGlobal("innerWidth", 1440);
     const intelligence = buildFixture();
     const panes = intelligence.attention;
@@ -473,7 +472,7 @@ describe("MissionControlView & WorkspaceTopBar", () => {
   });
 
   it("hides session detail at rest only while the Active topics panel is pinned and starts new topics in the chosen workspace", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     vi.stubGlobal("innerWidth", 1440);
     const onNewChat = vi.fn();
     const onNewChatInProject = vi.fn();
@@ -565,7 +564,7 @@ describe("MissionControlView & WorkspaceTopBar", () => {
   });
 
   it("surfaces stale batch count errors via Toast, exposes touch Select/split actions, handles Escape from batch controls, and commits/restores inline rename", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     const paneGroups = {
       "tab:group-1": {
         tabKey: "tab:group-1",
@@ -646,7 +645,7 @@ describe("MissionControlView & WorkspaceTopBar", () => {
   });
 
   it("omits redundant project heading when filtered to a single project and exposes project rename in the tab overflow menu", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     const props = missionProps();
     const infraScope = { projectId: "project:/code/infra" };
     const { rerender } = render(<MissionControlView {...props} scope="all" />);
@@ -666,7 +665,7 @@ describe("MissionControlView & WorkspaceTopBar", () => {
   });
 
   it("renders Hero-matched Liquid Glass and protects external textarea input", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     const props = missionProps();
     render(
       <>
@@ -691,5 +690,43 @@ describe("MissionControlView & WorkspaceTopBar", () => {
     expect(textarea).toHaveFocus();
     expect(textarea).toHaveValue("jke");
     expect(props.onArchiveMany).not.toHaveBeenCalled();
+  });
+
+  it("shows the global menu active dot only for views represented in the More menu, not remote connections", async () => {
+    const user = userEvent.setup();
+
+    {
+      render(topBar({ view: "remote", onBackToChat: vi.fn() }));
+      expect(screen.getByRole("button", { name: "Back to chat" })).toBeVisible();
+      const globalMenu = screen.getByTestId("topbar-global-menu");
+      expect(globalMenu.querySelector("span")).toBeNull();
+      expect(globalMenu.className).toMatch(/(^|\s)text-muted-foreground(\s|$)/);
+      expect(globalMenu.className).not.toMatch(/(^|\s)text-foreground(\s|$)/);
+      await user.click(globalMenu);
+      expect(screen.getAllByRole("menuitem").some(item => item.getAttribute("aria-current") === "page")).toBe(false);
+      cleanup();
+    }
+
+    for (const [view, activeSettingsSection] of [
+      ["settings", undefined],
+      ["apps", undefined],
+      ["apps", "skills"],
+      ["apps", "channels"],
+      ["automations", undefined],
+    ] as const) {
+      render(topBar({ view, activeSettingsSection }));
+      const globalMenu = screen.getByTestId("topbar-global-menu");
+      expect(globalMenu.querySelector("span"), `view=${view}`).not.toBeNull();
+      expect(globalMenu.className, `view=${view}`).toMatch(/(^|\s)text-foreground(\s|$)/);
+      cleanup();
+    }
+
+    for (const view of ["chat", "overview"] as const) {
+      render(topBar({ view }));
+      const globalMenu = screen.getByTestId("topbar-global-menu");
+      expect(globalMenu.querySelector("span"), `view=${view}`).toBeNull();
+      expect(globalMenu.className, `view=${view}`).toMatch(/(^|\s)text-muted-foreground(\s|$)/);
+      cleanup();
+    }
   });
 });

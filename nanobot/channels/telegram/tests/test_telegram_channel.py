@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 from pydantic import ValidationError
 
@@ -13,7 +14,7 @@ try:
 except ImportError:
     pytest.skip("Telegram dependencies not installed (python-telegram-bot)", allow_module_level=True)
 
-from nanobot.bus.delivery import ChannelNotReadyError
+from nanobot.bus.delivery import ChannelNotReadyError, DeliveryRequest
 from nanobot.bus.events import OutboundMessage
 from nanobot.bus.outbound_events import ProgressEvent, outbound_message_for_event
 from nanobot.bus.queue import MessageBus
@@ -39,7 +40,7 @@ from nanobot.command.results import command_reply, line, message_text
 from nanobot.command_copy import command_text
 from nanobot.config.live_settings import SettingsStore
 from nanobot.config.network import NetworkConfig
-from nanobot.config.schema import AgentDefaults
+from nanobot.config.schema import AgentDefaults, Config
 from nanobot.events import ContextCompactionEvent
 from nanobot.providers.base import LLMResponse
 
@@ -433,11 +434,14 @@ async def test_start_registers_native_menus_without_blocking_polling(monkeypatch
         await channel._teardown_app()
 
     menus = app.bot.menus
-    assert set(menus) == {None, "zh", "fr", "ja", "ko", "es", "pt", "vi", "id", "he", "ru"}
+    assert set(menus) == {None, "zh", "fr", "ja", "ko", "es", "pt", "vi", "id", "he", "ru", "sv", "lv", "pl"}
     assert menus[None]["start"] == "Start the bot"
     assert menus["zh"]["start"] == "启动机器人 / 啟動機器人"
     assert menus["he"]["start"] == "הפעלת הבוט"
     assert menus["ru"]["start"] == "Запустить бота"
+    assert menus["sv"]["start"] == "Starta boten"
+    assert menus["lv"]["start"] == "Palaist botu"
+    assert menus["pl"]["start"] == "Uruchom bota"
     assert menus["pt"]["dream_log"] == command_text("palette.dream-log.description", "pt-BR")
     assert {"status", "skill", "dream", "dream_log", "dream_restore", "dream_prompt",
             "compact", "cancel_goal"} <= menus[None].keys()
@@ -902,6 +906,77 @@ async def test_send_text_error_fallback_policy(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("kind", "responses", "status"), [
+    ("text", [httpx.ConnectError], "pending"),
+    ("text", [httpx.ConnectTimeout], "pending"),
+    ("text", [httpx.PoolTimeout], "pending"),
+    ("text", [httpx.ReadTimeout], "unknown"),
+    ("text", [httpx.WriteTimeout], "unknown"),
+    ("text", [httpx.RemoteProtocolError], "unknown"),
+    ("text", [502], "unknown"),
+    ("text", [401], "failed"),
+    ("text", [403], "failed"),
+    ("text", [429, 429, 429], "failed"),
+    ("text", [400, 400], "failed"),
+    ("text", [400, 200], "sent"),
+    ("rich", [httpx.ReadTimeout], "unknown"),
+    ("rich", [400, httpx.ConnectError], "pending"),
+    ("long", [200, httpx.ConnectError], "unknown"),
+    ("long", [200, 403], "unknown"),
+    ("media", [httpx.ConnectError], "pending"),
+    ("media", [200, httpx.ConnectError], "unknown"),
+])
+async def test_scheduled_delivery_outcome(tmp_path, monkeypatch, kind, responses, status):
+    monkeypatch.setenv("PTB_TIMEDELTA", "1")
+    monkeypatch.setattr("nanobot.channels.telegram.runtime.asyncio.sleep", AsyncMock())
+    monkeypatch.setattr("nanobot.channels.outbox.RETRY_SECONDS", 0)
+    manager = ChannelManager(Config(), MessageBus(), config_path=tmp_path / "config.json")
+    channel = _make_channel(bus=manager.bus, rich_messages=kind == "rich")
+    content = "x" * (TELEGRAM_MAX_MESSAGE_LEN + 1) if kind == "long" else "report"
+    msg = OutboundMessage("telegram", "123", content, delivery=DeliveryRequest("run", "telegram:123", None))
+    if kind == "media":
+        image = tmp_path / "image.png"
+        image.write_bytes(b"image")
+        msg.media = [str(image)]
+    calls = []
+    outcomes = iter(responses)
+
+    def respond(request):
+        calls.append(request.url.path.rsplit("/", 1)[-1])
+        result = next(outcomes, 200)
+        if not isinstance(result, int):
+            raise result("transport failure")
+        if result == 429:
+            return httpx.Response(429, json={"ok": False, "parameters": {"retry_after": 1}})
+        if result != 200:
+            return httpx.Response(result, json={"ok": False, "description": "rejected"})
+        return httpx.Response(200, json={"ok": True, "result": {
+            "message_id": 1, "date": 1, "chat": {"id": 123, "type": "private"},
+        }})
+
+    async with telegram.request.HTTPXRequest(httpx_kwargs={"transport": httpx.MockTransport(respond)}) as api:
+        channel._app.bot = telegram.Bot("123:test", request=api, get_updates_request=api)
+        await manager.bus.publish_outbound(msg)
+        await manager._send_scheduled(channel, await manager.bus.consume_outbound())
+        assert len(calls) == len(responses)
+        with manager._outbox._connect() as db:
+            row = db.execute("SELECT status, payload FROM deliveries").fetchone()
+            assert row["status"] == status
+            assert (row["payload"] is not None) == (status == "pending")
+        if status == "pending":
+            recovered, = manager._outbox.ready()
+            calls.clear()
+            await manager._send_scheduled(channel, recovered)
+            assert calls == {
+                "media": ["sendPhoto", "sendMessage"],
+                "rich": ["sendRichMessage"],
+                "text": ["sendMessage"],
+            }[kind]
+            with manager._outbox._connect() as db:
+                assert db.execute("SELECT status FROM deliveries").fetchone()[0] == "sent"
+
+
+@pytest.mark.asyncio
 async def test_send_rich_message_flag_and_error_latching() -> None:
     from telegram.error import BadRequest
 
@@ -940,6 +1015,31 @@ async def test_send_rich_message_flag_and_error_latching() -> None:
 
 
 @pytest.mark.asyncio
+async def test_interleaved_topic_drafts_finalize_independently() -> None:
+    channel = _make_channel(rich_messages=True)
+    bot = channel._app.bot
+    bot.do_api_request = AsyncMock(return_value=True)
+    bot.set_message_reaction = AsyncMock()
+    first = {"is_group": False, "message_thread_id": 42}
+    second = {"is_group": False, "message_thread_id": 43}
+    channel._message_threads[("123", 8)] = 42
+
+    await channel.send_delta("123", "First", first, stream_id="a")
+    await channel.send_delta("123", "Second", second, stream_id="b")
+    await channel.send_delta("123", "", {"message_id": "8"}, stream_id="a", stream_end=True)
+    await channel.send_delta("123", "", second, stream_id="b", stream_end=True)
+
+    finals = [
+        call.kwargs["api_kwargs"] for call in bot.do_api_request.await_args_list
+        if call.args[0] == "sendRichMessage"
+    ]
+    assert [(msg["message_thread_id"], msg["rich_message"]["markdown"]) for msg in finals] == [
+        (42, "First"), (43, "Second"),
+    ]
+    assert not channel._stream_bufs
+
+
+@pytest.mark.asyncio
 async def test_send_delta_rich_draft_lifecycle_and_rate_limit() -> None:
     from telegram.error import TimedOut
 
@@ -948,9 +1048,10 @@ async def test_send_delta_rich_draft_lifecycle_and_rate_limit() -> None:
     metadata = {"is_group": False, "message_thread_id": 42}
 
     await channel.send_delta("123", "# head", metadata, stream_id="s:0")
-    draft_id = channel._stream_bufs["123"].draft_id
+    buf = channel._stream_bufs["123:topic:42"]
+    draft_id = buf.draft_id
     assert draft_id is not None and draft_id != 0
-    channel._stream_bufs["123"].last_edit = 0.0
+    buf.last_edit = 0.0
     await channel.send_delta("123", "\n\n**body**", metadata, stream_id="s:0")
     await channel.send_delta("123", "", metadata, stream_id="s:0", stream_end=True)
 
@@ -972,7 +1073,7 @@ async def test_send_delta_rich_draft_lifecycle_and_rate_limit() -> None:
     assert calls[2].kwargs["api_kwargs"]["message_thread_id"] == 42
     assert calls[2].kwargs["api_kwargs"]["rich_message"] == {"markdown": "# head\n\n**body**"}
     assert channel._app.bot.sent_messages == []
-    assert "123" not in channel._stream_bufs
+    assert not channel._stream_bufs
 
     channel = _make_channel(rich_messages=True)
     channel._stream_bufs["123"] = _StreamBuf(
@@ -1235,12 +1336,28 @@ async def test_on_error_logging_levels_and_formatting(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_interleaved_topic_streams_edit_their_original_messages() -> None:
+    channel = _make_channel(stream_edit_interval=60)
+    bot = channel._app.bot
+    bot.edit_message_text = AsyncMock()
+    first = {"message_thread_id": 42}
+    second = {"message_thread_id": 43}
+
+    await channel.send_delta("123", "First", first, stream_id="a")
+    await channel.send_delta("123", "Second", second, stream_id="b")
+    await channel.send_delta("123", " reply", first, stream_id="a")
+    await channel.send_delta("123", "", second, stream_id="b", stream_end=True)
+    await channel.send_delta("123", "", first, stream_id="a", stream_end=True)
+
+    assert [msg["message_thread_id"] for msg in bot.sent_messages] == [42, 43]
+    edits = [call.kwargs for call in bot.edit_message_text.await_args_list]
+    assert [(edit["message_id"], edit["text"]) for edit in edits] == [(2, "Second"), (1, "First reply")]
+    assert not channel._stream_bufs
+
+
+@pytest.mark.asyncio
 async def test_send_delta_stream_lifecycle_and_thread_routing() -> None:
     from telegram.error import BadRequest
-
-    channel = _make_channel()
-    await channel.send_delta("123", "hello", {"message_thread_id": 42}, stream_id="s:0")
-    assert channel._app.bot.sent_messages[0]["message_thread_id"] == 42
 
     channel = _make_channel()
     channel._app.bot.send_message = AsyncMock(return_value=SimpleNamespace(message_id=42))
@@ -1271,6 +1388,7 @@ async def test_send_delta_stream_lifecycle_and_thread_routing() -> None:
         text="hello", message_id=7, last_edit=0.0, stream_id="old:0",
     )
     await channel.send_delta("123", "world", stream_id="new:0")
+    await channel.send_delta("123", "", stream_id="old:0", stream_end=True)
     buf = channel._stream_bufs["123"]
     assert buf.text == "world"
     assert buf.stream_id == "new:0"
