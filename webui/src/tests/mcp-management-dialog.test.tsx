@@ -62,7 +62,7 @@ describe("McpManagementDialog", () => {
     expect(within(dialog).getByText("3 enabled")).toBeInTheDocument();
     expect(within(dialog).queryByText("Close")).not.toBeInTheDocument();
 
-    const searchDocs = within(dialog).getByRole("checkbox", { name: /search_docs/ });
+    const searchDocs = within(dialog).getByRole("switch", { name: /search_docs/ });
     expect(searchDocs).toBeChecked();
     fireEvent.click(searchDocs);
 
@@ -75,14 +75,19 @@ describe("McpManagementDialog", () => {
     cleanup();
 
     const onAction = vi.fn();
-    renderDialog({ initialTab: "tools", onAction });
+    renderDialog({ initialTab: "overview", onAction });
 
     const secondDialog = screen.getByRole("dialog", { name: "Docs MCP" });
+    expect(within(secondDialog).getAllByText("Connected")).toHaveLength(1);
+    const overview = within(secondDialog).getByRole("tabpanel", { name: "Overview" });
+    expect(overview).not.toHaveTextContent("3 / 3");
+    expect(within(overview).getByText("list_sources")).toBeVisible();
+    fireEvent.click(within(overview).getByRole("button", { name: "View all" }));
     fireEvent.change(within(secondDialog).getByRole("textbox", { name: "Search tools" }), {
       target: { value: "write" },
     });
-    expect(within(secondDialog).getByRole("checkbox", { name: /write_note/ })).toBeInTheDocument();
-    await waitFor(() => expect(within(secondDialog).queryByRole("checkbox", { name: /search_docs/ })).not.toBeInTheDocument());
+    expect(within(secondDialog).getByRole("switch", { name: /write_note/ })).toBeInTheDocument();
+    await waitFor(() => expect(within(secondDialog).queryByRole("switch", { name: /search_docs/ })).not.toBeInTheDocument());
     expect(within(secondDialog).getByText("write", { selector: "mark" })).toBeVisible();
 
     fireEvent.click(within(secondDialog).getByRole("tab", { name: "Connection" }));
@@ -100,6 +105,7 @@ describe("McpManagementDialog", () => {
     const onAction = vi.fn();
     const preset = { ...connectedPreset, auth: "oauth" as const };
     const { updateDialog } = renderDialog({ initialTab: "connection", onAction, preset });
+    expect(screen.getByText("Authentication").nextElementSibling).toHaveTextContent("OAuth");
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(onAction).toHaveBeenCalledWith("sign_out", "docs");
     updateDialog({ ...preset, configured: false, status: "authorization_required" });
@@ -138,7 +144,7 @@ describe("McpManagementDialog", () => {
     expect(within(dialog).getByText("0 / 3")).toBeVisible();
 
     fireEvent.click(within(dialog).getByText("Clear search"));
-    await waitFor(() => expect(within(dialog).getByRole("checkbox", { name: /search_docs/ })).toBeVisible());
+    await waitFor(() => expect(within(dialog).getByRole("switch", { name: /search_docs/ })).toBeVisible());
     cleanup();
 
     renderDialog({
@@ -152,12 +158,20 @@ describe("McpManagementDialog", () => {
       },
     });
     const describedDialog = screen.getByRole("dialog", { name: "Docs MCP" });
+    const details = within(describedDialog).getByRole("button", { name: "search_docs" });
+    expect(details).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(details);
+    expect(details).toHaveAttribute("aria-expanded", "true");
     expect(within(describedDialog).getByText("Full-text query across indexed knowledge articles.")).toBeVisible();
+    expect(within(describedDialog).getByRole("switch", { name: "search_docs" })).toBeChecked();
+    expect(within(describedDialog).queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
+    expect(within(describedDialog).queryByRole("button", { name: "list_sources" })).not.toBeInTheDocument();
     fireEvent.change(within(describedDialog).getByRole("textbox", { name: "Search tools" }), {
       target: { value: "markdown" },
     });
-    await waitFor(() => expect(within(describedDialog).queryByRole("checkbox", { name: /search_docs/ })).not.toBeInTheDocument());
-    expect(within(describedDialog).getByRole("checkbox", { name: /write_note/ })).toBeInTheDocument();
+    await waitFor(() => expect(within(describedDialog).queryByRole("switch", { name: /search_docs/ })).not.toBeInTheDocument());
+    expect(within(describedDialog).getByRole("switch", { name: /write_note/ })).toBeInTheDocument();
+    expect(within(describedDialog).getByRole("button", { name: "write_note" })).toHaveAttribute("aria-expanded", "true");
     expect(within(describedDialog).getByText("markdown", { selector: "mark" })).toBeVisible();
   });
 
@@ -231,8 +245,11 @@ describe("McpManagementDialog", () => {
     expect(reconnectOAuth).toHaveBeenCalledWith("docs", true, { use_proxy: "true" });
     cleanup();
 
-    renderDialog({ initialTab: "connection", preset: { ...connectedPreset, transport: "stdio" } });
+    renderDialog({ initialTab: "connection", preset: { ...connectedPreset, transport: "stdio", connection_summary: "docs mcp" } });
     expect(screen.queryByRole("switch", { name: "Use proxy" })).not.toBeInTheDocument();
+    expect(screen.getByText("Command").nextElementSibling).toHaveTextContent("docs mcp");
+    expect(screen.getByText("Transport").nextElementSibling).toHaveTextContent("STDIO");
+    expect(screen.queryByText("None")).not.toBeInTheDocument();
   });
 
   it("loads tools on entry, preserves draft selections during reinspection, and offers recovery on empty or failed inspection", async () => {
@@ -264,14 +281,14 @@ describe("McpManagementDialog", () => {
 
     updateDialog(connectedPreset);
     expect(within(skeletonDialog).queryByRole("status", { name: "Loading tools" })).not.toBeInTheDocument();
-    const searchDocs = within(skeletonDialog).getByRole("checkbox", { name: /search_docs/ });
+    const searchDocs = within(skeletonDialog).getByRole("switch", { name: /search_docs/ });
     fireEvent.click(searchDocs);
     expect(searchDocs).not.toBeChecked();
 
     updateDialog({ ...connectedPreset, tool_names: [] }, "test:docs");
     expect(within(skeletonDialog).queryByRole("status", { name: "Loading tools" })).not.toBeInTheDocument();
-    expect(within(skeletonDialog).getByRole("checkbox", { name: /search_docs/ })).not.toBeChecked();
-    expect(within(skeletonDialog).getByRole("checkbox", { name: /write_note/ })).toBeChecked();
+    expect(within(skeletonDialog).getByRole("switch", { name: /search_docs/ })).not.toBeChecked();
+    expect(within(skeletonDialog).getByRole("switch", { name: /write_note/ })).toBeChecked();
     expect(within(skeletonDialog).getByText("2 enabled")).toBeInTheDocument();
     expect(within(skeletonDialog).getByRole("button", { name: "Save changes" })).toBeEnabled();
     cleanup();
@@ -314,13 +331,13 @@ describe("McpManagementDialog", () => {
     renderDialog({ initialTab: "tools", onToolsChange, onAction, preset: secretPreset });
 
     const dialog = screen.getByRole("dialog", { name: "Docs MCP" });
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: /search_docs/ }));
+    fireEvent.click(within(dialog).getByRole("switch", { name: /search_docs/ }));
     expect(within(dialog).getByText("2 enabled")).toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole("tab", { name: "Overview" }));
     expect(within(dialog).getByRole("button", { name: "Save changes" })).toBeVisible();
-    const toolsTerm = within(dialog).getByText("Tools", { selector: "dt" });
-    expect(toolsTerm.nextElementSibling).toHaveTextContent("3 / 3");
+    const overview = within(dialog).getByRole("tabpanel", { name: "Overview" });
+    expect(within(overview).getByText("3 enabled")).toBeVisible();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     const unsavedDialog = await screen.findByRole("alertdialog", { name: "Unsaved tool changes" });
@@ -336,6 +353,7 @@ describe("McpManagementDialog", () => {
     expect(apiKeyInput).toHaveAttribute("type", "text");
 
     fireEvent.change(apiKeyInput, { target: { value: "sk-new-secret" } });
+    expect(within(dialog).queryByRole("button", { name: "Reconnect" })).not.toBeInTheDocument();
     const saveAndReconnect = within(dialog).getByRole("button", { name: "Save & reconnect" });
     expect(saveAndReconnect).toBeVisible();
     fireEvent.click(saveAndReconnect);

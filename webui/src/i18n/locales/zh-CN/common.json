@@ -1047,7 +1047,6 @@
       "configImport": "导入 mcp.json",
       "importConfig": "导入",
       "openDocs": "打开文档",
-      "test": "测试",
       "remove": "移除",
       "enable": "启用",
       "setup": "连接",
@@ -1125,7 +1124,7 @@
       "removeConfirmDescription": "这将断开 {{name}} 的连接并移除已保存的 MCP 配置。",
       "saveAndReconnect": "保存并重连",
       "unsavedToolsTitle": "工具更改尚未保存",
-      "unsavedToolsDescription": "您对已启用的工具有尚未保存的更改。要在继续前保存还是放弃这些更改？"
+      "unsavedToolsDescription": "继续前要保存还是放弃更改？"
     },
     "values": {
       "light": "浅色",
@@ -1740,7 +1739,6 @@
       "next": {
         "paused": "已停用",
         "pending": "正在运行",
-        "local": "等待触发",
         "none": "无后续运行计划"
       },
       "message": {
@@ -1845,9 +1843,9 @@
       "deleteDescription": "从当前工作区移除此技能",
       "deleteAction": "删除",
       "deleteFailed": "无法删除此技能。",
-      "deleteConfirmName": "输入 {{name}} 以确认删除。",
+      "deleteConfirmName": "输入 {{name}} 确认删除",
       "deleteConfirmTitle": "删除 {{name}}？",
-      "deleteConfirmDescription": "从工作区删除技能文件，无法撤销",
+      "deleteConfirmDescription": "将删除工作区中的技能文件，无法撤销",
       "deleteConfirmAction": "删除技能",
       "instructionsTitle": "技能说明",
       "setupRequired": "需要设置",
@@ -2649,7 +2647,6 @@
   },
   "fileActions": {
     "menu": "{{name}} 的文件操作",
-    "title": "文件操作",
     "copyAbsolute": "复制绝对路径",
     "copyRelative": "复制相对路径",
     "copyReference": "复制引用",

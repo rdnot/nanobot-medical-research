@@ -62,11 +62,10 @@ function skillKey(skill: SkillSummary) {
   return `${skill.source}:${skill.name}`;
 }
 
-export function SkillsCatalogPage({ skills: confirmedSkills, loading = false, error = false, searchState, searchPending = false, toolbarSearch, showSearch }: SkillsCatalogProps & {
+export function SkillsCatalogPage({ skills: confirmedSkills, loading = false, error = false, searchState, searchPending = false, toolbarSearch }: SkillsCatalogProps & {
   searchState: ReturnType<typeof useSkillsCatalogSearch>;
   searchPending?: boolean;
   toolbarSearch?: ComponentProps<typeof CatalogToolbar>["search"];
-  showSearch?: boolean;
 }) {
   const { t } = useTranslation();
   const showToast = useToast();
@@ -114,7 +113,7 @@ export function SkillsCatalogPage({ skills: confirmedSkills, loading = false, er
 
   return (
     <div className="catalog-section">
-      <CatalogToolbar search={toolbarSearch ?? (showSearch ? { ...search, onClear: searchState.clear } : undefined)}>
+      <CatalogToolbar search={toolbarSearch}>
         <CatalogControls>
           <CatalogFilter label={t("settings.skills.views")} value={view} onChange={setView}
             options={[
@@ -517,10 +516,13 @@ function SkillDetailSheet({ skill, preview, patchSkill, onReportError, onClose }
         disabled={!canDelete}
         onConfirm={() => void applyChange("remove")}
       >
-        <label className="grid gap-2 text-sm">
-          {t("settings.skills.deleteConfirmName", { name })}
-          <Input ref={confirmInput} value={confirmation} onChange={(event) => setConfirmation(event.target.value)}
-            autoComplete="off" autoCapitalize="none" spellCheck={false} />
+        <label className="grid min-w-0 grid-cols-1 gap-2 text-ui">
+          <span className="select-text [overflow-wrap:anywhere]">{t("settings.skills.deleteConfirmName", { name })}</span>
+          <span className="relative">
+            <Input ref={confirmInput} value={confirmation} onChange={(event) => setConfirmation(event.target.value)}
+              className="min-w-0 pe-10 font-mono text-ui" autoComplete="off" autoCapitalize="none" spellCheck={false} />
+            {canDelete && <Check aria-hidden className="pointer-events-none absolute end-3.5 top-1/2 size-4 -translate-y-1/2 text-emerald-700 dark:text-emerald-400" />}
+          </span>
         </label>
       </SkillConfirmation>
     </>

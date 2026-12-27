@@ -1047,7 +1047,6 @@
       "configImport": "Importar mcp.json",
       "importConfig": "Importar",
       "openDocs": "Abrir documentação",
-      "test": "Testar",
       "remove": "Remover",
       "enable": "Habilitar",
       "setup": "Conectar",
@@ -1125,7 +1124,7 @@
       "removeConfirmDescription": "Isso desconectará {{name}} e removerá sua configuração MCP salva.",
       "saveAndReconnect": "Salvar e reconectar",
       "unsavedToolsTitle": "Alterações de ferramentas não salvas",
-      "unsavedToolsDescription": "Você tem alterações não salvas nas ferramentas ativadas. Deseja salvá-las antes de continuar ou descartá-las?"
+      "unsavedToolsDescription": "Salvar ou descartar as alterações antes de continuar?"
     },
     "values": {
       "light": "Claro",
@@ -1740,7 +1739,6 @@
       "next": {
         "paused": "Desativada",
         "pending": "Executando agora",
-        "local": "Aguardando gatilho",
         "none": "Sem próxima execução"
       },
       "message": {
@@ -2649,7 +2647,6 @@
   },
   "fileActions": {
     "menu": "Ações do arquivo {{name}}",
-    "title": "Ações do arquivo",
     "copyAbsolute": "Copiar caminho absoluto",
     "copyRelative": "Copiar caminho relativo",
     "copyReference": "Copiar referência",

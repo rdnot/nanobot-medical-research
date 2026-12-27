@@ -6,7 +6,7 @@ import type { AttachmentReference } from "../../../../packages/client-events/att
 import type { NotificationEvent, RecoveryState } from "../../../../packages/client-events/notifications";
 import type {
   UIMessage, TurnUsage, UIMediaAttachment, UISessionMessage, TriggerCommandResultInfo, UIMediaKind,
-  AgentUIBlob, ContextInspection, ContextGraph, UIFileEdit, GoalStateWsPayload, WireFields,
+  ContextInspection, ContextGraph, UIFileEdit, GoalStateWsPayload, WireFields,
 } from "./messages";
 import type { ActiveDialogueRow, ActiveDialogueIntent } from "./sessions";
 import type { SidebarStatePayload } from "./workspaces";
@@ -66,7 +66,6 @@ type ProjectedTurn = Turn & (
       media_urls?: Array<{ url: string; name?: string; kind?: UIMediaKind }>;
       // FORK: "tools_summary" is the per-turn tools recap (own bubble, not an answer).
       kind?: "tool_hint" | "progress" | "reasoning" | "tools_summary";
-      agent_ui?: AgentUIBlob;
     })
   | (Compaction & { context_snapshot?: ContextInspection; context_graph?: ContextGraph })
   | { event: "file_edit"; edits: UIFileEdit[] }

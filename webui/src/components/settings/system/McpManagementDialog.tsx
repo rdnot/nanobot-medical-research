@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { AppActionsIcon, Check, Eye, EyeOff, RotateCcw, Server, Trash2 } from "@/icons";
+import { AppActionsIcon, Check, Eye, EyeOff, RefreshCw, RotateCcw, Server, Trash2 } from "@/icons";
 import { ProxySettingsControl } from "@/components/settings/shared/ProxySettingsControl";
 import { SettingsSaveButton } from "@/components/settings/shared/SettingsSaveButton";
 import { SkeletonStatus } from "@/components/settings/shared/SkeletonStatus";
@@ -9,10 +9,11 @@ import { HoverHint } from "@/components/ui/hover-hint";
 import { Input } from "@/components/ui/input";
 import { LoadingRing } from "@/components/ui/loading-ring";
 import { AnimatedPresencePanel, RollingNumber } from "@/components/ui/motion-primitives";
+import { ToggleButtonSkeleton } from "@/components/ui/toggle-button";
 import type { McpPresetAction, McpPresetInfo } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
-  APPS_DIALOG_CARD_CLASS, APPS_DIALOG_FOOTER_CLASS, ActionIcon,
+  APPS_DIALOG_FOOTER_CLASS, ActionIcon,
   AppConfirmation, AppsDialog, AppsInventory, ConfirmAppRemoval, DocsLink, InventoryPreview,
 } from "./apps-dialog-primitives";
 import { mcpActivity, mcpDescription } from "./systemSettingsHelpers";
@@ -188,7 +189,7 @@ export function McpManagementDialog(props: McpManagementDialogProps) {
       footer={footer}
     >
       {tab === "overview" ? (
-        <OverviewPanel scope={scope} description={description} statusLabel={props.statusLabel} />
+        <OverviewPanel scope={scope} description={description} onViewAll={() => onTabChange("tools")} />
       ) : tab === "tools" ? (
         <ToolsPanel scope={scope} onConnect={() => onTabChange("connection")} />
       ) : (
@@ -197,9 +198,8 @@ export function McpManagementDialog(props: McpManagementDialogProps) {
     </AppsDialog>
     <AppConfirmation open={pending !== null} saving={saving} onCancel={() => setPending(null)}
       title={t("settings.mcp.unsavedToolsTitle", "Unsaved tool changes")}
-      description={t("settings.mcp.unsavedToolsDescription",
-        "You have unsaved changes to enabled tools. Save them before continuing or discard them?")}>
-      <Button type="button" variant="outline" disabled={saving} onClick={() => {
+      description={t("settings.mcp.unsavedToolsDescription")}>
+      <Button type="button" variant="ghost" className="text-destructive hover:text-destructive" disabled={saving} onClick={() => {
         scope.reset();
         resume(true);
       }}>
@@ -232,32 +232,30 @@ function formatTransport(transport: string) {
 type ManagementScope = ReturnType<typeof useManagement>;
 type SetupPanelProps = { scope: ManagementScope; onConnect: () => void };
 
-function OverviewPanel({ description, statusLabel, scope }: { description: string; statusLabel: string; scope: ManagementScope }) {
+function OverviewPanel({ description, onViewAll, scope }: { description: string; onViewAll: () => void; scope: ManagementScope }) {
   const { t } = useTranslation();
-  const { preset, knownCount, savedCount, inventory } = scope;
-  const preview = (preset.tool_names ?? []).slice(0, 4);
-  const metrics: [string, ReactNode][] = [
-    [t("settings.mcp.statusLabel", "Status"), statusLabel],
-    [t("settings.mcp.transportLabel", "Transport"), formatTransport(preset.transport)],
-  ];
-  if (knownCount) metrics.push([t("settings.mcp.toolScope", "Tools"), <><RollingNumber value={savedCount} /> / {knownCount}</>]);
+  const { preset, knownCount, savedCount, inventory, dirty } = scope;
+  const preview = inventory.entries.slice(0, 4).map(({ name }) => name);
+  const toolsLabel = (
+    <span className="flex flex-wrap items-baseline gap-x-2">
+      {t("settings.mcp.toolPreview", "Tools")}
+      {knownCount > 0 && (savedCount !== knownCount || dirty) && (
+        <RollingNumber className="text-ui-label font-normal text-muted-foreground" numericValue={savedCount}
+          value={t("settings.mcp.selectedCount", { count: savedCount, defaultValue: "{{count}} enabled" })} />
+      )}
+    </span>
+  );
   return (
-    <div className="space-y-4">
-      <section className="rounded-floating border border-border/55 px-4 py-3.5">
-        <h3 className="text-[13px] font-semibold text-foreground">{t("settings.mcp.about", "About this MCP")}</h3>
-        <p className="mt-1.5 max-w-[62ch] text-[14px] leading-6 text-muted-foreground">{description}</p>
-        <DocsLink url={preset.docs_url} />
-      </section>
-      <dl className={cn("grid grid-cols-1 gap-2.5", knownCount ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
-        {metrics.map(([label, value]) => (
-          <div key={label} className="min-w-0 rounded-control bg-muted/45 px-3.5 py-3">
-            <dt className="text-[12px] font-medium text-muted-foreground">{label}</dt>
-            <dd className="mt-1 truncate text-[14px] font-semibold text-foreground">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <InventoryPreview label={t("settings.mcp.toolPreview", "Tools")} names={preview}
-        count={knownCount} displayName={inventory.displayName} />
+    <div className="space-y-3">
+      <p className="max-w-[62ch] select-text text-sm leading-relaxed [overflow-wrap:anywhere]">{description}</p>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 text-ui-label text-muted-foreground">
+        <dl className="flex flex-wrap gap-x-2">
+          <dt>{t("settings.mcp.transportLabel", "Transport")}</dt>
+          <dd className="font-medium text-foreground">{formatTransport(preset.transport)}</dd>
+        </dl>
+        <DocsLink url={preset.docs_url} compact />
+      </div>
+      <InventoryPreview label={toolsLabel} names={preview} count={knownCount} toolName={inventory.displayName} onViewAll={onViewAll} />
     </div>
   );
 }
@@ -270,37 +268,24 @@ function ToolsPanel({ scope, onConnect }: SetupPanelProps) {
   const all = t("settings.mcp.allTools", "Enable all");
   const none = t("settings.mcp.noTools", "Disable all");
   const empty = !entries.length && (activity.test ? (
-    <SkeletonStatus label={t("settings.mcp.loadingTools", "Loading tools…")} className="flex flex-col gap-3">
+    <SkeletonStatus label={t("settings.mcp.loadingTools", "Loading tools…")} className="flex flex-col gap-1.5">
       <div className="flex shrink-0 items-center gap-2">
-        <div className="h-9 min-w-0 flex-1 rounded-control bg-muted-foreground/20" />
-        {configured && <div className="h-9 w-9 shrink-0 rounded-control bg-muted-foreground/20" />}
+        <div className="h-9 min-w-0 flex-1 rounded-full bg-muted-foreground/20" />
+        {configured && <div className="size-9 shrink-0 rounded-full bg-muted-foreground/20" />}
       </div>
-      <div className={cn(APPS_DIALOG_CARD_CLASS, "overflow-hidden")}>
-        <div className="flex items-center justify-between gap-2 border-b border-foreground/[0.06] bg-foreground/[0.02] px-3.5 py-2 dark:border-white/[0.07] dark:bg-white/[0.02]">
-          <div className="relative text-[12.5px] font-medium tabular-nums">
-            <span className="invisible">{t("settings.mcp.selectedCount", "{{count}} enabled").replace("{{count}}", String(count))}</span>
-            <div className="absolute inset-x-0 top-1/2 h-3 -translate-y-1/2 rounded bg-muted-foreground/20" />
-          </div>
-          <div className="flex items-center gap-1">
-            {[all, none].map(label => (
-              <div key={label} className="relative flex h-7 items-center px-2.5 text-[12px] font-medium">
-                <span className="invisible">{label}</span>
-                <div className="absolute inset-x-2.5 top-1/2 h-3 -translate-y-1/2 rounded bg-muted-foreground/20" />
-              </div>
-            ))}
-          </div>
+      <div className="overflow-hidden">
+        <div className="flex h-10 items-center justify-between border-b border-border/55">
+          <div className="h-3 w-16 rounded bg-muted-foreground/20" />
+          <div className="h-3 w-28 rounded bg-muted-foreground/20" />
         </div>
-        <div>
-          {Array.from({ length: 6 }, (_, index) => (
-            <div key={index} className="flex min-h-11 items-center justify-between gap-3 border-b border-foreground/[0.055] px-3.5 py-2.5 last:border-b-0 dark:border-white/[0.06]">
-              <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                <div className="h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/20" />
-                <div className={cn("h-3.5 max-w-[68%] rounded bg-muted-foreground/20", index % 2 ? "w-40" : "w-52")} />
-              </div>
-              <div className="h-[18px] w-8 shrink-0 rounded-full bg-muted-foreground/20" />
+        {Array.from({ length: 6 }, (_, index) => (
+          <div key={index} className="border-b border-border/45 last:border-0">
+            <div className="flex min-h-[52px] items-center justify-between gap-3">
+              <div className={cn("h-3.5 max-w-[68%] rounded bg-muted-foreground/20", index % 2 ? "w-40" : "w-32")} />
+              <ToggleButtonSkeleton />
             </div>
-          ))}
-        </div>
+          </div>
+        ))}
       </div>
     </SkeletonStatus>
   ) : (
@@ -330,10 +315,7 @@ function ToolsPanel({ scope, onConnect }: SetupPanelProps) {
       type="button" size="sm" variant="ghost"
       disabled={activity.tools || (enable ? count >= entries.length : count === 0)}
       onClick={() => scope.selectAll(enable)}
-      className={cn(
-        "h-7 rounded-full px-2.5 text-[12px] font-medium hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-35 dark:hover:bg-white/[0.08]",
-        enable ? "text-foreground/80" : "text-muted-foreground",
-      )}
+      className="rounded-full px-2 text-ui-label text-foreground/85 disabled:text-muted-foreground"
     >
       {enable ? all : none}
     </Button>
@@ -346,48 +328,23 @@ function ToolsPanel({ scope, onConnect }: SetupPanelProps) {
       refresh={configured && (
         <HoverHint content={reload}>
           <Button
-            type="button" size="icon" variant="outline"
+            type="button" size="icon" variant="ghost"
             disabled={activity.tools || activity.test}
             aria-label={reload}
             onClick={inspect}
-            className="h-9 w-9 shrink-0 rounded-control border-foreground/[0.09] bg-background/85 text-muted-foreground hover:bg-background hover:text-foreground dark:border-white/[0.1] dark:bg-background/45 dark:hover:bg-background/70"
+            className="shrink-0 rounded-full text-muted-foreground"
           >
-            {activity.test ? <LoadingRing className="h-3.5 w-3.5" /> : <RotateCcw className="h-3.5 w-3.5" aria-hidden />}
+            {activity.test ? <LoadingRing className="size-4" /> : <RefreshCw className="size-4" aria-hidden />}
           </Button>
         </HoverHint>
       )}
       actions={(
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="ms-auto flex flex-wrap items-center justify-end">
           {selectButton(true)}
-          <span className="h-3 w-px bg-foreground/10 dark:bg-white/10" aria-hidden />
           {selectButton(false)}
         </div>
       )}
-      toggle={(name, label) => {
-        const selected = inventory.selected.has(name);
-        return (
-          <span className="relative inline-flex h-[18px] w-8 shrink-0 items-center">
-            <input
-              type="checkbox"
-              aria-label={label}
-              checked={selected}
-              disabled={activity.tools}
-              onChange={() => scope.toggle(name)}
-              className="peer sr-only"
-            />
-            <span aria-hidden className={cn(
-              "glass-tint pointer-events-none relative inline-flex h-[18px] w-8 items-center rounded-full p-0.5 peer-focus-visible:ring-2 peer-focus-visible:ring-ring transition-colors duration-200 ease-out motion-reduce:transition-none",
-              selected ? "bg-foreground/85 dark:bg-foreground/90"
-                : "bg-foreground/15 group-hover:bg-foreground/25 dark:bg-white/15 dark:group-hover:bg-white/25",
-            )}>
-              <span className={cn(
-                "glass-tint h-3.5 w-3.5 rounded-full bg-background transition-transform duration-200 [transition-timing-function:cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
-                selected ? "translate-x-3.5" : "translate-x-0",
-              )} />
-            </span>
-          </span>
-        );
-      }}
+      toggle={scope.toggle}
     />
   );
 }
@@ -411,54 +368,49 @@ function ConnectionPanel({ dialog, scope, onConnect, onRemove }: SetupPanelProps
     onFieldChange(preset.name, "use_proxy", String(checked));
     if (configured) onAction("proxy", preset.name, { use_proxy: String(checked) });
   };
-  const reconnect = (save: boolean) => configured && preset.install_supported && (
-    <Button
-      type="button" size="sm" variant={save ? "default" : "outline"}
-      disabled={busy}
-      onClick={onConnect}
-      className={cn("h-8 rounded-full ps-3 pe-3.5 text-[12.5px] font-semibold", !save && "bg-background")}
-    >
-      <ActionIcon busy={activity.connect} icon={save ? Check : RotateCcw} />
-      {save ? t("settings.mcp.saveAndReconnect", "Save & reconnect") : t("settings.mcp.reconnect", "Reconnect")}
-    </Button>
-  );
+  const hasEdits = fields.some(field => values[field.name]?.trim());
+  const removable = preset.installed && preset.enabled === undefined;
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <section aria-labelledby={`mcp-connection-${preset.name}`}>
-        <h3 id={`mcp-connection-${preset.name}`} className="sr-only">
-          {t("settings.mcp.connectionDetails", "Connection details")}
-        </h3>
-        <div className="rounded-floating bg-muted/40 px-4 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 text-ui-label">
+          <h3 id={`mcp-connection-${preset.name}`} className="text-ui font-semibold">
+            {t("settings.mcp.connectionDetails", "Connection details")}
+          </h3>
+          <DocsLink url={preset.docs_url} compact />
+        </div>
+        <dl className="mt-1 divide-y divide-border/45 text-ui [&>div:last-child]:pb-0">
           {preset.connection_summary && (
-            <div className="min-w-0">
-              <p className="text-[12.5px] font-medium text-muted-foreground">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-3">
+              <dt className="text-muted-foreground">
                 {remote ? t("settings.mcp.endpointLabel", "Endpoint") : t("settings.mcp.command", "Command")}
-              </p>
-              <code className="mt-1 block break-all text-[12.5px] leading-5 text-foreground">{preset.connection_summary}</code>
+              </dt>
+              <dd className="min-w-0 select-text [overflow-wrap:anywhere]"><code className="font-mono">{preset.connection_summary}</code></dd>
             </div>
           )}
-          <div className={cn(
-            "flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted-foreground",
-            preset.connection_summary && "mt-3 border-t border-border/45 pt-3",
-          )}>
-            <span>{formatTransport(preset.transport)}</span>
-            <span>{oauth ? "OAuth" : fields.length ? credentialsLabel : t("settings.mcp.none", "None")}</span>
-            <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
-              <DocsLink url={preset.docs_url} compact />
-              {configured && oauth && (
-                <Button type="button" size="sm" variant="ghost" disabled={busy}
-                  onClick={() => onAction("sign_out", preset.name)} className="h-8 rounded-full px-3 text-[12.5px] font-semibold">
-                  {t("settings.oauth.signOut", "Sign out")}
-                </Button>
-              )}
-              {reconnect(false)}
-            </div>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 py-3">
+            <dt className="text-muted-foreground">{t("settings.mcp.transportLabel", "Transport")}</dt>
+            <dd>{formatTransport(preset.transport)}</dd>
           </div>
-        </div>
+          {oauth && (
+            <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 py-1.5">
+              <dt className="text-muted-foreground">{t("settings.mcp.authentication", "Authentication")}</dt>
+              <dd className="flex items-center gap-1.5">
+                OAuth
+                {configured && (
+                  <Button type="button" size="sm" variant="ghost" disabled={busy}
+                    onClick={() => onAction("sign_out", preset.name)} className="h-8 rounded-full px-3 text-ui-label font-semibold">
+                    {t("settings.oauth.signOut", "Sign out")}
+                  </Button>
+                )}
+              </dd>
+            </div>
+          )}
+        </dl>
       </section>
-      {preset.error && <p role="alert" className="text-[12.5px] leading-5 text-destructive">{preset.error}</p>}
+      {preset.error && <p role="alert" className="text-ui-label text-destructive [overflow-wrap:anywhere]">{preset.error}</p>}
       {remote && (
-        <div className="flex items-center gap-3 rounded-control bg-muted/40 px-4 py-3.5">
+        <div className="flex items-center gap-3 border-t border-border/45 pt-3">
           <ProxySettingsControl className="min-w-0 flex-1" checked={checkedProxy} disabled={busy}
             onChange={changeProxy} onConfigure={onConfigureProxy} />
           {configured && preset.proxy_apply_status === "failed" && !onConfigureProxy && (
@@ -469,11 +421,8 @@ function ConnectionPanel({ dialog, scope, onConnect, onRemove }: SetupPanelProps
         </div>
       )}
       {fields.length > 0 && (
-        <section>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-[13px] font-semibold text-foreground">{credentialsLabel}</h3>
-            {fields.some(field => values[field.name]?.trim()) && reconnect(true)}
-          </div>
+        <section className="border-t border-border/45 pt-3">
+          <h3 className="text-ui font-semibold">{credentialsLabel}</h3>
           <div className="mt-3 grid gap-3">
             {fields.map(field => {
               const { name, secret } = field;
@@ -513,31 +462,33 @@ function ConnectionPanel({ dialog, scope, onConnect, onRemove }: SetupPanelProps
           </div>
         </section>
       )}
-      {!configured && preset.install_supported && (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <SettingsSaveButton
-            disabled={busy}
-            onSave={onConnect}
-            reason={missing.length > 0 && t("common.enterField", { field: missing.join(", "), defaultValue: "Enter {{field}}." })}
-            className="h-9 rounded-full ps-3.5 pe-4 text-[13px] font-semibold"
-          >
-            <ActionIcon busy={activity.connect} icon={Server} />
-            {t("settings.mcp.setup", "Connect")}
-          </SettingsSaveButton>
+      {(removable || preset.install_supported) && (
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/55 pt-3">
+          {removable && (
+            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onRemove}
+              className="me-auto h-9 rounded-full px-2 text-ui-label font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive">
+              <ActionIcon busy={activity.remove} icon={Trash2} />
+              {t("settings.mcp.dangerZone", "Remove connection")}
+            </Button>
+          )}
+          {preset.install_supported && (configured ? (
+            <Button type="button" size="sm" variant={hasEdits ? "default" : "outline"} disabled={busy} onClick={onConnect}
+              className="h-9 rounded-full px-3 text-ui-label font-semibold">
+              <ActionIcon busy={activity.connect} icon={hasEdits ? Check : RotateCcw} />
+              {hasEdits ? t("settings.mcp.saveAndReconnect", "Save & reconnect") : t("settings.mcp.reconnect", "Reconnect")}
+            </Button>
+          ) : (
+            <SettingsSaveButton
+              disabled={busy}
+              onSave={onConnect}
+              reason={missing.length > 0 && t("common.enterField", { field: missing.join(", "), defaultValue: "Enter {{field}}." })}
+              className="h-9 rounded-full ps-3.5 pe-4 text-ui font-semibold"
+            >
+              <ActionIcon busy={activity.connect} icon={Server} />
+              {t("settings.mcp.setup", "Connect")}
+            </SettingsSaveButton>
+          ))}
         </div>
-      )}
-      {preset.installed && preset.enabled === undefined && (
-        <section className="pt-1">
-          <Button
-            type="button" size="sm" variant="ghost"
-            disabled={busy}
-            onClick={onRemove}
-            className="h-9 rounded-full ps-3.5 pe-4 text-[12.5px] font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
-          >
-            <ActionIcon busy={activity.remove} icon={Trash2} />
-            {t("settings.mcp.dangerZone", "Remove connection")}
-          </Button>
-        </section>
       )}
     </div>
   );
