@@ -82,7 +82,7 @@ def test_auto_max_tokens_resolves_to_runtime_reserve(tmp_path):
     """FORK: upstream's ``max_tokens: "auto"`` (the new default) must size write_file
     from the runtime's guaranteed per-request reserve, never from the raw string."""
     loop = _fork_loop(tmp_path, max_tokens="auto")
-    reserve = loop.runtime_resolver.current().generation.max_tokens
+    reserve = loop.runtime_resolver.runtime.generation.max_tokens
     assert isinstance(reserve, int) and reserve > 0
     assert loop.max_tokens == reserve
     write = loop.tools.get("write_file")
@@ -96,10 +96,12 @@ def test_auto_max_tokens_unresolvable_falls_back_to_tool_default():
 
     from nanobot.agent.loop import _fork_write_max_tokens
 
-    def _boom():
-        raise RuntimeError("no provider")
+    class _NoRuntime:
+        @property
+        def runtime(self):
+            raise RuntimeError("no provider")
 
-    assert _fork_write_max_tokens(SimpleNamespace(max_tokens="auto"), SimpleNamespace(current=_boom)) is None  # type: ignore[arg-type]
+    assert _fork_write_max_tokens(SimpleNamespace(max_tokens="auto"), _NoRuntime()) is None  # type: ignore[arg-type]
     assert WriteFileTool(workspace=".")._max_content_chars == _max_content_chars_for_tokens(_DEFAULT_MAX_TOKENS)
 
 

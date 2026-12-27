@@ -305,7 +305,7 @@ def _fork_write_max_tokens(settings: AgentDefaults, runtime_resolver: ModelRunti
         return settings.max_tokens
     try:
         # getattr keeps the type open: test runtimes may carry mocked generation settings.
-        reserve = getattr(runtime_resolver.current().generation, "max_tokens", None)
+        reserve = getattr(runtime_resolver.runtime.generation, "max_tokens", None)
     except Exception:
         return None
     return reserve if isinstance(reserve, int) and reserve > 0 else None
