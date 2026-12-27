@@ -131,8 +131,10 @@ def test_build_tools_summary_empty():
     assert AgentLoop._build_tools_summary([]) == ""
 
 
-def _turn_context(kind: TurnKind, log: list[dict], *, silent_route: bool = False) -> TurnContext:
-    msg = InboundMessage(channel="telegram", sender_id="u1", chat_id="c1", content="hi")
+def _turn_context(
+    kind: TurnKind, log: list[dict], *, silent_route: bool = False, channel: str = "telegram",
+) -> TurnContext:
+    msg = InboundMessage(channel=channel, sender_id="u1", chat_id="c1", content="hi")
     delivery = MagicMock()
     delivery.background_response.return_value = None
     delivery.is_silent_route = silent_route  # upstream: subagent routes deliver nothing
@@ -161,6 +163,11 @@ async def test_prepare_outbound_publishes_summary_for_user_turns_only():
 
     # Silent (subagent) routes deliver nothing, the fork summary included.
     await loop._prepare_outbound(_turn_context(TurnKind.USER, log, silent_route=True))
+    publish.assert_not_awaited()
+
+    # A scheduled check or WebUI subagent is a user-role turn on the internal "system" channel;
+    # no channel serves that address, so a summary there would only be a failed delivery.
+    await loop._prepare_outbound(_turn_context(TurnKind.USER, log, channel="system"))
     publish.assert_not_awaited()
 
     await loop._prepare_outbound(_turn_context(TurnKind.USER, log))
