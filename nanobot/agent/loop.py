@@ -1933,8 +1933,10 @@ class AgentLoop:
             return
 
         # FORK: send the tools summary before the final response. Only user turns
-        # get it; background/system turns keep their own delivery policy.
-        if ctx.kind is TurnKind.USER and ctx.tool_calls_log:
+        # get it; background/system turns keep their own delivery policy. A subagent or
+        # scheduled check is a user-role turn on the internal "system" channel, which no
+        # channel serves: a summary sent there is only ever a failed delivery.
+        if ctx.kind is TurnKind.USER and ctx.msg.channel != "system" and ctx.tool_calls_log:
             tools_summary = self._build_tools_summary(ctx.tool_calls_log)
             await self.bus.publish_outbound(OutboundMessage(
                 channel=ctx.msg.channel, chat_id=ctx.msg.chat_id, content=tools_summary,
