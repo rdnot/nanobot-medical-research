@@ -529,7 +529,7 @@ describe("App layout", () => {
 
     await resetAppScenario();
     {
-      Reflect.set(window, "nanobotHost", { getRuntimeInfo: vi.fn() });
+      Reflect.set(window, "nanobotHost", {});
       vi.mocked(fetchBootstrap).mockResolvedValue({
         token: "tok",
         api_token: "api-tok",
@@ -780,12 +780,11 @@ describe("App layout", () => {
       fireEvent.click(screen.getByRole("button", { name: /Past one-shot/ }));
       fireEvent.click(screen.getByRole("button", { name: "Edit" }));
       await screen.findByRole("dialog", { name: "Edit task" });
-      expect(screen.getByDisplayValue("Old one-shot message")).toHaveClass(
-        "min-h-[160px]",
-        "resize-none",
-      );
+      const messageField = screen.getByDisplayValue("Old one-shot message");
+      expect(messageField).toHaveAttribute("rows", "4");
+      expect(messageField).toHaveClass("min-h-24", "max-h-52", "[field-sizing:content]", "resize-none");
 
-      fireEvent.change(screen.getByDisplayValue("Old one-shot message"), {
+      fireEvent.change(messageField, {
         target: { value: "Updated one-shot message" },
       });
       fireEvent.click(screen.getByRole("button", { name: "Save" }));

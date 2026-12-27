@@ -92,15 +92,7 @@ class _GatewayAgentContractStub:
 
     enqueue_if_idle = AsyncMock()
 
-    @staticmethod
-    def pending_automations_for_session(_session_key: str) -> set[tuple[str, str]]:
-        return set()
-
-    async def submit_automation_turn(
-        self,
-        _msg: InboundMessage,
-    ) -> OutboundMessage | None:
-        return None
+    subagents = SimpleNamespace(recover_interrupted=AsyncMock())
 
     def preserve_inflight_turns_on_shutdown(self) -> None:
         return None
@@ -1990,14 +1982,14 @@ async def test_webui_dev_monitor_and_browser_readiness(monkeypatch, capsys) -> N
         url = "http://127.0.0.1:8765/#/?bootstrapSecret=super-secret"
         mp.setattr(cli_webui_support, "_text_only_browser_name", lambda: None)
         mp.setattr(cli_webui_support, "_launch_browser", lambda value: opened.append(value) or True)
-        assert cli_webui_support._open_webui_browser(url, wait=False) is True
+        assert cli_webui_support._open_webui_browser(url) is True
         assert opened == [url]
         assert _strip_ansi(capsys.readouterr().out) == ""
 
     with monkeypatch.context() as mp:
         mp.setattr(cli_webui_support, "_text_only_browser_name", lambda: None)
         mp.setattr(cli_webui_support, "_launch_browser", lambda _value: False)
-        assert cli_webui_support._open_webui_browser("http://127.0.0.1:8765/", wait=False) is False
+        assert cli_webui_support._open_webui_browser("http://127.0.0.1:8765/") is False
         assert "Could not open a browser automatically." in _strip_ansi(capsys.readouterr().out)
 
     with monkeypatch.context() as mp:
@@ -2009,7 +2001,7 @@ async def test_webui_dev_monitor_and_browser_readiness(monkeypatch, capsys) -> N
             "_launch_browser",
             lambda _value: pytest.fail("text-only browser must not be opened"),
         )
-        assert cli_webui_support._open_webui_browser("http://127.0.0.1:8765/", wait=False) is False
+        assert cli_webui_support._open_webui_browser("http://127.0.0.1:8765/") is False
         output = re.sub(r"\s+", " ", _strip_ansi(capsys.readouterr().out))
         assert "links" in output
         assert "does not support JavaScript" in output
@@ -2079,7 +2071,7 @@ def test_webui_foreground_attaches_managed_and_respects_unmanaged_gateway(
         parsed = urlparse(opened_url)
         assert f"{parsed.scheme}://{parsed.netloc}" == "http://127.0.0.1:8765"
         assert parsed.fragment.startswith("/?bootstrapSecret=")
-        assert seen["open_kwargs"] == {"wait": False}
+        assert seen["open_kwargs"] == {}
         assert seen["lease_release_wait_for_stop"] is False
 
     for dev in (False, True):
@@ -2513,8 +2505,9 @@ def test_gateway_cron_job_dispatch_unbound_and_bound_sessions(monkeypatch, tmp_p
             async def process_direct(self, *_args, **_kwargs):
                 raise AssertionError("unbound cron job must not use process_direct")
 
-            async def submit_automation_turn(self, _msg: InboundMessage):
-                raise AssertionError("unbound cron job must not run as a bound cron turn")
+            subagents = SimpleNamespace(run_scheduled_task=AsyncMock(side_effect=AssertionError(
+                "unbound cron job must not run as a bound cron turn",
+            )))
 
             async def aclose(self) -> None:
                 return None
@@ -2719,7 +2712,7 @@ def test_gateway_cron_job_dispatch_unbound_and_bound_sessions(monkeypatch, tmp_p
                 assert metadata[key] == value, (job.id, key)
 
 
-def test_gateway_local_trigger_queue_submits_agent_turns(monkeypatch, tmp_path: Path) -> None:
+def test_gateway_local_trigger_queue_uses_subagents(monkeypatch, tmp_path: Path) -> None:
     for i, setup_error in enumerate((None, "No API key configured")):
         case_dir = tmp_path / f"case_{i}"
         case_dir.mkdir()
@@ -2779,7 +2772,6 @@ def test_gateway_local_trigger_queue_submits_agent_turns(monkeypatch, tmp_path: 
                 self.tools = {}
                 self.context = _FakeContext()
                 self.sessions = kwargs["session_manager"]
-                self.submit_automation_turn = AsyncMock()
                 self.runtime_resolver = MagicMock()
                 seen["agent"] = self
 
@@ -2843,7 +2835,7 @@ def test_gateway_local_trigger_queue_submits_agent_turns(monkeypatch, tmp_path: 
             assert not isinstance(refreshed_snapshot.provider, UnconfiguredProvider)
             assert "local_trigger_store" in agent_kwargs
             assert kwargs["store"] is agent_kwargs["local_trigger_store"]
-            assert kwargs["submit_turn"] is agent.submit_automation_turn
+            assert kwargs["subagents"] is agent.subagents
             assert kwargs["is_channel_enabled"]("websocket") is True
             assert kwargs["is_channel_enabled"]("telegram") is False
             turn_delivery_factory = agent_kwargs["turn_delivery_factory"]

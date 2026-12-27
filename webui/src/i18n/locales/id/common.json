@@ -1317,7 +1317,6 @@
       "configImport": "Impor mcp.json",
       "importConfig": "Impor",
       "openDocs": "Buka dokumentasi",
-      "test": "Uji",
       "remove": "Hapus",
       "enable": "Aktifkan",
       "setup": "Hubungkan",
@@ -1395,7 +1394,7 @@
       "removeConfirmDescription": "Ini akan memutus sambungan {{name}} dan menghapus konfigurasi MCP yang tersimpan.",
       "saveAndReconnect": "Simpan & sambungkan ulang",
       "unsavedToolsTitle": "Perubahan alat belum disimpan",
-      "unsavedToolsDescription": "Anda memiliki perubahan yang belum disimpan pada alat yang diaktifkan. Simpan sebelum melanjutkan atau buang?"
+      "unsavedToolsDescription": "Simpan atau buang perubahan sebelum melanjutkan?"
     },
     "observability": {
       "title": "Pelacakan eksekusi",
@@ -1740,7 +1739,6 @@
       "next": {
         "paused": "Dinonaktifkan",
         "pending": "Sedang berjalan",
-        "local": "Menunggu pemicu",
         "none": "Tidak ada jadwal berikutnya"
       },
       "message": {
@@ -2649,7 +2647,6 @@
   },
   "fileActions": {
     "menu": "Tindakan file untuk {{name}}",
-    "title": "Tindakan file",
     "copyAbsolute": "Salin jalur absolut",
     "copyRelative": "Salin jalur relatif",
     "copyReference": "Salin referensi",

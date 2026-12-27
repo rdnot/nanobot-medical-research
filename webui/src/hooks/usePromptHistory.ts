@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { PromptTarget } from "@/application/viewport/history-window";
 import { useClient } from "@/providers/ClientProvider";
 import { fetchPromptIndex, fetchWebuiThread, type SearchMessageTarget } from "@/lib/api";
 import { projectThreadEvents } from "@/lib/thread-event-projection";
@@ -18,7 +19,7 @@ export interface PromptHistoryNavigation {
     hasMoreAfter: boolean;
     forkBoundaryMessageCount: number | null;
   } | null;
-  target: { id: string; sequence: number; search?: boolean } | null;
+  target: (PromptTarget & { sequence: number }) | null;
   operation: "jump" | "search" | "older" | "newer" | null;
   loading: boolean;
   error: string | null;
@@ -132,7 +133,7 @@ export function usePromptHistory(key: string | null, version: number, messages: 
   const directory = useMemo(() => index && promptDirectory(index.prompts
     .filter(item => !isSystemCommandTurnId(item.turnId))
     .map((item, position) => ({
-      ...item, index: position,
+      ...item,
       label: item.preview.replace(/\s+/g, " ").trim().slice(0, 80) || t("thread.promptNavigator.promptFallback", { index: position + 1 }),
     }))), [index, t]);
   const cache = useRef<PromptAnchorCache | null>(null);
@@ -156,7 +157,7 @@ export function usePromptHistory(key: string | null, version: number, messages: 
       setPages(next);
     }
     const refreshIndex = () => setRefresh(value => value + 1);
-    const select = ({ id, search }: Destination) => setTarget({ id, sequence: ++sequence, ...(search && { search: true }) });
+    const select = ({ id, search }: Destination) => setTarget({ id, sequence: ++sequence, query: search?.query });
     function cancel() {
       searchTarget = null;
       request?.abort();
@@ -303,7 +304,7 @@ export function usePromptHistory(key: string | null, version: number, messages: 
       },
       deselect(hit: SearchMessageTarget) {
         if (searchTarget === hit) cancel();
-        else if (!searchTarget) setTarget(current => current?.search ? null : current);
+        else if (!searchTarget) setTarget(current => current?.query ? null : current);
       },
     };
   });

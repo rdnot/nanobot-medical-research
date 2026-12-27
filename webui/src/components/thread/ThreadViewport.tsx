@@ -51,7 +51,6 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
   }, ref);
   const { dom, scroll, hasMessages, composerDockHeight, keyboardInsetBottom, retainedHistorySlotKey: slot } = view;
   const history = navigation?.window;
-  const hit = navigation?.target?.search ? navigation.target : null;
   const threadLayout = hasMessages || initialLoading || !!initialError;
   const hasComposer = composer != null;
   const inline = hasComposer && threadLayout;
@@ -101,7 +100,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
           data-inline-composer={inline || undefined}
           style={inline ? { "--scrollbar-bottom": `${composerDockHeight}px` } as React.CSSProperties : undefined}
           className={cn("thread-layout relative mx-auto grid min-h-full w-full",
-            threadLayout ? "h-full" : "max-w-[72rem] px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-6 sm:px-4 sm:py-12")}>
+            threadLayout ? "h-full" : "max-w-[72rem] px-[var(--page-gutter)] pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-6 sm:py-12")}>
           {hasMessages ? (
             <div ref={dom.setMessageRegion} data-testid="thread-message-region"
               style={gap ? { scrollPaddingBottom: gap } : undefined}
@@ -114,7 +113,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
                     <ThreadMessages {...messageOptions} key={fromWelcome ? null : messagesKey} editScope={messagesKey}
                       messages={view.visibleMessages} isStreaming={view.isStreaming} activeTurnId={view.activeTurnId}
                       historyComplete={view.historyExhausted && !history?.hasMoreAfter} historyRows={dom.historyRows}
-                      searchHitId={hit?.id} searchHitSequence={hit?.sequence} beforeUnit={beforeUnit} topInset
+                      searchHit={navigation?.target?.query ? navigation.target : undefined} beforeUnit={beforeUnit} topInset
                       hiddenUserMessageCount={view.hiddenUserMessageCount} forkBoundaryMessageCount={view.visibleForkBoundaryMessageCount} />
                   </DiagramScope>
                 </DiffViewportContext.Provider>
@@ -138,7 +137,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
                 className={cn("col-start-1 row-start-2 z-10 w-full relative",
                   threadLayout ? "thread-composer-dock pointer-events-none" : "self-center")}>
                 <div className={threadLayout
-                  ? "px-3 pb-[calc(0.25rem+env(safe-area-inset-bottom))] sm:px-4 sm:pb-[calc(0.75rem+env(safe-area-inset-bottom))]" : ""}>
+                  ? "px-[var(--page-gutter)] pb-[calc(0.25rem+env(safe-area-inset-bottom))] sm:pb-[calc(0.75rem+env(safe-area-inset-bottom))]" : ""}>
                   <div data-testid="thread-composer-motion" className="pointer-events-auto mx-auto w-full max-w-[58rem]">
                     {composer}
                   </div>

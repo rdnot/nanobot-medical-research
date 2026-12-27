@@ -1047,7 +1047,6 @@
       "configImport": "ייבוא mcp.json",
       "importConfig": "ייבוא",
       "openDocs": "פתיחת התיעוד",
-      "test": "בדיקה",
       "remove": "הסרה",
       "enable": "הפעלה",
       "setup": "התחברות",
@@ -1125,7 +1124,7 @@
       "removeConfirmDescription": "פעולה זו תנתק את {{name}} ותסיר את תצורת ה-MCP השמורה שלו.",
       "saveAndReconnect": "שמור והתחבר מחדש",
       "unsavedToolsTitle": "שינויים שלא נשמרו בכלים",
-      "unsavedToolsDescription": "יש לך שינויים שלא נשמרו בכלים המופעלים. לשמור אותם לפני ההמשך או לבטל אותם?"
+      "unsavedToolsDescription": "לשמור את השינויים או לוותר עליהם לפני ההמשך?"
     },
     "values": {
       "light": "בהיר",
@@ -1740,7 +1739,6 @@
       "next": {
         "paused": "כבוי",
         "pending": "מתבצע כעת",
-        "local": "בהמתנה לאירוע ההפעלה",
         "none": "לא מתוכננת הפעלה נוספת"
       },
       "message": {
@@ -2658,7 +2656,6 @@
   },
   "fileActions": {
     "menu": "פעולות עבור הקובץ {{name}}",
-    "title": "פעולות קובץ",
     "copyAbsolute": "העתקת נתיב מוחלט",
     "copyRelative": "העתקת נתיב יחסי",
     "copyReference": "העתקת הפניה",
