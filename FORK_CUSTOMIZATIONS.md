@@ -238,8 +238,11 @@ When merging upstream changes:
    (only `web.py` should conflict).
 
 ## Last verified
-Dec 26 2026 — merged upstream `6847c70b0` (83 commits: WebUI application-state split, desktop hosts,
-test-consolidation wave). All fork tests, verify scripts, ruff, basedpyright, WebUI/TUI suites green.
+Dec 27 2026 — merged upstream `aa76482f6` (6 commits: dead-code removal, local triggers in isolated
+subagents, WebUI light glass / search highlight / confirmations). Two silent breaks fixed: `write_file`'s
+`auto` budget now reads `runtime_resolver.runtime` (upstream deleted `current()`), and the tools summary is
+no longer published on the internal `system` channel used by subagents and scheduled checks. All fork
+tests, verify scripts, ruff, basedpyright, WebUI/TUI suites green.
 
 ## Related Skill
 - `nanobot-fork-upstream-merge` - Complete guide to merging upstream changes while preserving these customizations
