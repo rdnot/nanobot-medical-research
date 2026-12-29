@@ -151,7 +151,7 @@ def _install_fake_curl_cffi(monkeypatch, routes: dict[str, _FakeCurlResponse]) -
             return False
 
         async def get(self, url, **kwargs):
-            calls.append({"url": url, **kwargs})
+            calls.append({"url": url, "pinned": self.curl_options.get("RESOLVE"), **kwargs})
             if url not in routes:
                 raise AssertionError(f"unexpected request to {url}")
             return routes[url]
@@ -160,6 +160,7 @@ def _install_fake_curl_cffi(monkeypatch, routes: dict[str, _FakeCurlResponse]) -
     requests_mod = types.ModuleType("curl_cffi.requests")
     requests_mod.AsyncSession = AsyncSession  # type: ignore[attr-defined]
     pkg.requests = requests_mod  # type: ignore[attr-defined]
+    pkg.CurlOpt = types.SimpleNamespace(RESOLVE="RESOLVE")  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "curl_cffi", pkg)
     monkeypatch.setitem(sys.modules, "curl_cffi.requests", requests_mod)
     return calls
@@ -275,6 +276,30 @@ async def test_curl_cffi_tier_routes_each_hop_through_proxy_routes(monkeypatch, 
         ("https://sub.example.com/page", None),
     ]
     assert "sub.example.com" in resolved  # the direct (NO_PROXY) hop is checked with local DNS
+    # The proxied hop leaves DNS to the proxy; the direct hop dials the checked address.
+    assert calls[0]["pinned"] is None
+    assert calls[1]["pinned"] == ["sub.example.com:443:93.184.216.34"]
+
+
+def test_pinned_dns_entries():
+    pin = web_module._pinned_dns
+    assert pin("https://a.example/x", ("93.184.216.34", "2606:2800:220:1::1")) == [
+        "a.example:443:93.184.216.34,[2606:2800:220:1::1]"]
+    assert pin("http://a.example/x", ("93.184.216.34",)) == ["a.example:80:93.184.216.34"]
+    assert pin("https://a.example:8443/x", ("93.184.216.34",)) == ["a.example:8443:93.184.216.34"]
+    assert pin("https://proxy-only.example/x", ()) == []
+    assert pin("https://[2606:2800:220:1::1]/x", ("2606:2800:220:1::1",)) == []
+
+
+@pytest.mark.asyncio
+async def test_curl_cffi_tier_pins_the_checked_address_on_every_hop(monkeypatch):
+    calls = _install_fake_curl_cffi(monkeypatch, {
+        "https://a.example/start": _FakeCurlResponse(302, {"location": "https://b.example/final"}),
+        "https://b.example/final": _FakeCurlResponse(200, {"content-type": "text/html"}, _HTML.encode()),
+    })
+    with patch("nanobot.security.network.socket.getaddrinfo", _fake_resolve_public):
+        await web_module._fetch_curl_cffi("https://a.example/start", None, web_module._DEFAULT_USER_AGENT)
+    assert [c["pinned"] for c in calls] == [["a.example:443:93.184.216.34"], ["b.example:443:93.184.216.34"]]
 
 
 @pytest.mark.asyncio
