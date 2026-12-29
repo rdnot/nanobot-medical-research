@@ -51,8 +51,8 @@ async function selectColdResult(page: Page, { keyboard = false, query = "needle"
   await page.goto("/#/chat");
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("textbox").fill(query);
-  const result = dialog.getByRole("button", { name: /Earlier conversation/ });
+  await dialog.getByRole("combobox").fill(query);
+  const result = dialog.getByRole("option", { name: /Earlier conversation/ });
   await expect(result).toBeVisible();
   await expect(result).toBeEnabled();
   await expect(dialog.getByTestId("session-search-scroll")).toHaveAttribute("aria-busy", "false");
@@ -238,6 +238,7 @@ test("chat boot, overview geometry handoff, and deep-link/cold search hydration 
     try {
       await page.setViewportSize({ width: 1600, height: 900 });
       const { hit, ink, release } = await selectColdResult(page, {
+        keyboard: true,
         query: "a *needle* here",
         answer: "Introduction to this topic.\n\n".repeat(50) + "Find **a *needle* here** in this answer.",
       });
@@ -260,6 +261,8 @@ test("chat boot, overview geometry handoff, and deep-link/cold search hydration 
       await expect(ink).toHaveCSS("animation-delay", "2.5s");
       await expect(ink).toHaveCSS("animation-duration", "0.5s");
       await expect(ink).toHaveCount(0, { timeout: 4000 });
+      await expect(hit).toBeFocused();
+      await expect(hit).toHaveCSS("outline-style", "none");
     } finally {
       await page.close();
     }
@@ -275,10 +278,10 @@ test("chat boot, overview geometry handoff, and deep-link/cold search hydration 
       await expect(ink).toHaveCSS("animation-name", "none");
       await expect(ink).toHaveCSS("opacity", "1");
       await expect(ink).toHaveCSS("mix-blend-mode", dark ? "normal" : "multiply");
+      await expect(hit).toHaveCSS("outline-style", "none");
+      await page.emulateMedia({ contrast: "more" });
       await expect(hit).toHaveCSS("outline-style", "solid");
       await expect(hit).toHaveCSS("outline-width", "2px");
-      await expect(hit).toHaveCSS("outline-color", /^rgba\(.*?, 0\.\d+\)$/);
-      await page.emulateMedia({ contrast: "more" });
       const highlight = await page.evaluate(() => {
         const probe = document.body.appendChild(document.createElement("span"));
         probe.style.color = "Highlight";

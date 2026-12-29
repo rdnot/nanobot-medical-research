@@ -740,13 +740,63 @@ describe("temporary chat navigation", { timeout: 15_000 }, () => {
     act(() => TestSocket.current.open());
     const chatId = await startTemporaryChat("Count from one to three");
     await selectTopic("Regular topic");
+    disconnectDelete.mockClear();
     vi.useFakeTimers();
-    await act(async () => TestSocket.current.close());
-    expect(disconnectDelete).toHaveBeenCalledWith(chatId);
-    for (const cache of disconnectDelete.mock.contexts) {
-      if (!(cache instanceof ThreadMessageCache)) throw new Error("Expected thread message cache");
-      expect(cache.get(chatId)).toBeUndefined();
+    try {
+      await act(async () => TestSocket.current.close());
+      expect(disconnectDelete).not.toHaveBeenCalledWith(chatId);
+      expect(screen.getByText(
+        "Connection interrupted. Temporary chat kept read-only so you can copy content.",
+      )).toBeVisible();
+    } finally {
+      vi.useRealTimers();
     }
-    expect(screen.queryByRole("button", { name: "Count from one to three" })).not.toBeInTheDocument();
+    const reconnected = TestSocket.current;
+    act(() => reconnected.open());
+    await selectTopic("Count from one to three");
+    await waitFor(() => expect(window.location.hash).toBe(`#/temporary/${chatId}`));
+    expect(within(screen.getByTestId("thread-message-region")).getByText("Count from one to three")).toBeInTheDocument();
+    expect(screen.getByLabelText("Message input")).toBeDisabled();
+    expect(reconnected.sent).not.toContainEqual(expect.objectContaining({ type: "attach", chat_id: chatId }));
+
+    disconnectDelete.mockClear();
+    vi.useFakeTimers();
+    try {
+      await selectTopic("Close temporary chat: Count from one to three");
+      await act(async () => { await vi.advanceTimersByTimeAsync(TOAST_ACTION_MS); });
+      expect(disconnectDelete).toHaveBeenCalledWith(chatId);
+      for (const cache of disconnectDelete.mock.contexts) {
+        if (!(cache instanceof ThreadMessageCache)) throw new Error("Expected thread message cache");
+        expect(cache.get(chatId)).toBeUndefined();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reopens a temporary chat from its cached reply via Ctrl+K without sending its ID to history search", async () => {
+    render(<App />);
+    await openNewTopic();
+    act(() => TestSocket.current.open());
+    const chatId = await startTemporaryChat("Scratchpad release notes");
+    const turnId = TestSocket.current.sent.find(frame => frame.type === "message")?.turn_id;
+    act(() => {
+      TestSocket.current.receive({ event: "delta", chat_id: chatId, turn_id: turnId, text: "Draft notes ready" });
+      TestSocket.current.receive({ event: "turn_end", chat_id: chatId, turn_id: turnId });
+    });
+
+    await selectTopic("Regular topic");
+    await waitFor(() => expect(window.location.hash).toBe("#/chat/websocket%3Aregular"));
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const input = await screen.findByRole("combobox", { name: "Search" });
+    fireEvent.change(input, { target: { value: "Draft notes ready" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => expect(window.location.hash).toBe(`#/temporary/${chatId}`));
+    await waitFor(() => expect(within(screen.getByTestId("thread-message-region"))
+      .getByText("Draft notes ready")).toBeInTheDocument());
+    const requests = vi.mocked(fetch).mock.calls.map(([url, init]) => `${String(url)} ${String(init?.body ?? "")}`);
+    expect(requests.some((entry) => entry.includes(chatId))).toBe(false);
   });
 });

@@ -34,14 +34,14 @@ describe("ThreadShell", () => {
           messageCache={cache} onOpenChange={() => {}} onSelect={() => {}} />
       </>));
       const dialog = await screen.findByRole("dialog", { name: "Search" });
-      const input = within(dialog).getByRole("textbox", { name: "Search" });
+      const input = within(dialog).getByRole("combobox", { name: "Search" });
       fireEvent.change(input, { target: { value: "seeded history" } });
-      await within(dialog).findByRole("button", { name: /Seeded history/i });
+      await within(dialog).findByRole("option", { name: /Seeded history/i });
       const readsBeforeSearch = fetch.mock.calls.length;
       fireEvent.change(input, { target: { value: "fresh needle" } });
       await within(dialog).findByText("No matching topics");
       act(() => client._emitChat(chatId, { event: "message", chat_id: chatId, text: "Fresh needle from the live stream" }));
-      await waitFor(() => expect(within(dialog).getByRole("button", { name: /Fresh needle from the live stream/i })).toBeVisible());
+      await waitFor(() => expect(within(dialog).getByRole("option", { name: /Fresh needle from the live stream/i })).toBeVisible());
       expect(fetch).toHaveBeenCalledTimes(readsBeforeSearch);
       await resetThreadSubtest();
     }
@@ -358,6 +358,41 @@ describe("ThreadShell", () => {
       expect(scopedStore.has("websocket:draft-a")).toBe(false);
       await resetThreadSubtest();
     }
+  });
+
+  it("preserves unsent new-chat text and attachments when toggling temporary mode without persisting temporary drafts", async () => {
+    const client = makeClient();
+    const store = new ComposerDraftStore();
+    const shell = (temporaryChatEnabled: boolean) => wrap(client, (
+      <ThreadShell session={null} title="New topic" temporaryChatEnabled={temporaryChatEnabled}
+        draftStore={store} onToggleSidebar={() => {}} />
+    ));
+
+    const view = render(shell(false));
+    const input = () => screen.getByRole("textbox");
+    fireEvent.change(input(), { target: { value: "keep text across temporary toggle" } });
+    fireEvent.change(input().closest("form")!.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["hello"], "notes.txt", { type: "text/plain" })] },
+    });
+    await screen.findByRole("button", { name: "notes.txt" });
+    store.flush("new:chat");
+    expect(localStorage.getItem("nanobot.composer-draft.v1.new:chat")).toContain("keep text across temporary toggle");
+
+    view.rerender(shell(true));
+    expect(input()).toHaveValue("keep text across temporary toggle");
+    expect(await screen.findByRole("button", { name: "notes.txt" })).toBeVisible();
+    expect(store.has("new:chat")).toBe(false);
+    expect(localStorage.getItem("nanobot.composer-draft.v1.new:chat")).toBeNull();
+    expect(localStorage.getItem("nanobot.composer-draft.v1.new:temporary")).toBeNull();
+
+    fireEvent.change(input(), { target: { value: "edited in temporary mode" } });
+    view.rerender(shell(false));
+    expect(input()).toHaveValue("edited in temporary mode");
+    expect(await screen.findByRole("button", { name: "notes.txt" })).toBeVisible();
+    expect(store.has("new:temporary")).toBe(false);
+
+    view.unmount();
+    expect(new ComposerDraftStore().get("new:chat", true)?.text).toBe("edited in temporary mode");
   });
 });
 

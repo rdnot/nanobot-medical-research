@@ -7,7 +7,9 @@ export function replyStreamKey(turnId?: string, streamId?: string): string | und
 }
 
 export function isReplyBoundary(event: InboundEvent): event is ReplyBoundary {
-  return event.event === "delta" || event.event === "stream_end" || (event.event === "message" && !event.side_channel)
+  // FORK: the tools recap follows the finished answer; it must not replace it as the turn's reply.
+  return event.event === "delta" || event.event === "stream_end"
+    || (event.event === "message" && !event.side_channel && event.kind !== "tools_summary")
     || (event.event === "model_request" && event.phase === "started");
 }
 

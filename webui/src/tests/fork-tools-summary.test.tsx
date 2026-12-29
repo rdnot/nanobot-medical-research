@@ -2,19 +2,27 @@
 // message with kind "tools_summary". It must render as its own bubble and must
 // NOT capture or alter the answer's folded activity trace (completedMessageBlocks
 // used to attach activity to "the next assistant message", which became the summary).
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ThreadMessages } from "@/components/thread/ThreadMessages";
+import { WorkspaceCommands } from "@/hooks/useWorkspaceCommand";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import { DEFAULT_LOCAL_PREFS } from "@/lib/local-preferences";
+import { pendingTurnReply } from "@/lib/received-turn-reply";
 import { projectThreadEvents } from "@/lib/thread-event-projection";
-import type { ThreadProjectionEvent } from "@/lib/types";
+import type { InboundEvent, ThreadProjectionEvent } from "@/lib/types";
 
 // Other test files write local preferences (activity mode, file-edit display mode)
 // mid-run, and vitest's file-backed localStorage leaks those writes across
 // concurrent workers. Pin the defaults: this suite asserts the folded-trace layout.
 vi.mock("@/hooks/useLocalPreferences", () => ({
   useLocalPreferences: () => DEFAULT_LOCAL_PREFS,
+}));
+
+vi.mock("@/lib/clipboard", async (original) => ({
+  ...await original<typeof import("@/lib/clipboard")>(),
+  copyTextToClipboard: vi.fn(async () => true),
 }));
 
 afterEach(() => cleanup());
@@ -150,6 +158,42 @@ describe("fork tools summary", () => {
     expect(replies).toHaveLength(1);
     expect(replies[0].content).toBe("All done.");
     for (const m of withSummary) expect(m.content).not.toContain("Tools used:");
+  });
+
+  it.each([["before", [...base, summary, end]], ["after", [...base, end, summary]]] as const)(
+    "copies the answer, not the summary that arrives %s turn_end, with the copy shortcut",
+    async (_order, events) => {
+      vi.mocked(copyTextToClipboard).mockClear();
+      const commands = new Map<string, () => void>();
+      const scope = {
+        bind: (id: string, run: () => void) => { commands.set(id, run); return () => { commands.delete(id); }; },
+        draft: () => {},
+        editing: () => {},
+      };
+      render(
+        <WorkspaceCommands.Provider value={scope}>
+          <ThreadMessages messages={projectThreadEvents([...events])} isStreaming={false} />
+        </WorkspaceCommands.Provider>,
+      );
+      await act(async () => commands.get("copy")?.());
+      expect(vi.mocked(copyTextToClipboard).mock.calls).toEqual([["All done."]]);
+    },
+  );
+
+  it("keeps the answer as the turn's reply for notification previews", () => {
+    const chat = { chat_id: "c", turn_id: T };
+    const streamed = [
+      { ...chat, event: "stream_end", stream_id: "s", text: "All done." }, summary,
+    ] as unknown as InboundEvent[];
+    expect(pendingTurnReply(streamed, T)).toBe("All done.");
+    const whole = [{ ...chat, event: "message", text: "All done." }, summary] as unknown as InboundEvent[];
+    expect(pendingTurnReply(whole, T)).toBe("All done.");
+    // Progress still ends the preceding text's claim to be the reply (upstream's rule).
+    const working = [
+      { ...chat, event: "stream_end", stream_id: "s", text: "Let me check." },
+      { ...chat, event: "message", kind: "progress", text: "searching" }, summary,
+    ] as unknown as InboundEvent[];
+    expect(pendingTurnReply(working, T)).toBeUndefined();
   });
 
   it("does not offer answer-level fork on the summary bubble", () => {

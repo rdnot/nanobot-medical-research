@@ -26,12 +26,12 @@
 }
 
 .message-side-actions[data-side="right"] {
-  left: calc(100% + 0.25rem);
+  inset-inline-start: calc(100% + 0.25rem);
   transform: translateX(4px);
 }
 
 .message-side-actions[data-side="left"] {
-  right: calc(100% + 0.25rem);
+  inset-inline-end: calc(100% + 0.25rem);
   width: max-content;
   max-width: calc(var(--message-actions-width) + 0.5rem);
   transform: translateX(-4px);
@@ -72,7 +72,7 @@
 
   .thread-message-row {
     --message-block-control-size: 2.75rem;
-    --message-block-action-width: 2rem;
+    --message-block-action-width: 2.75rem;
   }
 }
 
@@ -90,6 +90,10 @@
 [data-message-mobile-sheet] {
   --message-block-control-size: 2.75rem;
   --message-block-action-width: 2.75rem;
+}
+
+@media (forced-colors: none) and (not (prefers-contrast: more)) {
+  [data-search-hit-id] > [tabindex="-1"]:focus-visible { outline: none; }
 }
 
 @media (forced-colors: none) {

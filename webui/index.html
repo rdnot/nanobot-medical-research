@@ -42,10 +42,12 @@
         margin: 0;
         background: #fbfaf9;
         color: #252528;
-        font-family:
-          "Open Sans", "Open Sans Fallback", "PingFang SC", "Hiragino Sans GB",
-          "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei UI",
-          "Microsoft YaHei", sans-serif;
+        font-family: var(
+          --font-sans,
+          "Open Sans",
+          "Open Sans Fallback",
+          sans-serif
+        );
       }
 
       html.dark body {
@@ -90,6 +92,7 @@
     <!--startup-style-->
     <script>
       (function () {
+        if (/^Win/.test(navigator.platform)) document.documentElement.classList.add("windows");
         var tokens = navigator.userAgent.split(" ");
         if (tokens.includes("nanobot-window/overlay-left")) {
           document.documentElement.classList.add("window-controls-left");

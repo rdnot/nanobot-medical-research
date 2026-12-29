@@ -5,6 +5,7 @@ import { ChevronRight, GripVertical, ListOrdered, Pencil, Plus } from "@/icons";
 import { ProviderIcon } from "@/components/settings/shared/ProviderIcon";
 import { RemoveActionButton } from "@/components/settings/shared/RemoveActionButton";
 import { SettingsSaveButton } from "@/components/settings/shared/SettingsSaveButton";
+import { useUnsavedDialogGuard } from "@/components/settings/shared/useUnsavedDialogGuard";
 import type { EditCompletion } from "@/components/settings/shared/useEditCompletion";
 import {
   ModelIdPicker, ProviderPicker, ProviderPickerIcon, formatContextWindow, formatContextWindowInput,
@@ -100,7 +101,6 @@ interface ModelProps {
   error?: string | null;
   settings: SettingsPayload;
   dirty: boolean;
-  showBrandLogos: boolean;
   onAddProvider: (trigger: HTMLButtonElement | null, onAdded: (provider: string) => void) => void;
   onConfigureProvider: (provider: string, trigger: HTMLButtonElement | null) => void;
   onManageProviders: (trigger: HTMLButtonElement) => void;
@@ -135,7 +135,7 @@ function presetList(settings: SettingsPayload, state: ModelSettingsState) {
 }
 
 export function ModelsSettings(props: ModelProps) {
-  const { modelState, modelActions, token, settings, editCompletion: edits, dirty, error, showBrandLogos, imageInputPreset } = props;
+  const { modelState, modelActions, token, settings, editCompletion: edits, dirty, error, imageInputPreset } = props;
   const { form, patchModel, saving, modelCallOrder: callOrder, modelPresetCreating: creating,
     modelConfigurationSaving: creatingSaving, modelMigrationSaving: migrationSaving, modelPresetNameError } = modelState;
   const { changeModelCallOrder, providerEditor: { onProviderOAuthLogin } } = modelActions;
@@ -156,6 +156,16 @@ export function ModelsSettings(props: ModelProps) {
   const focusImageInput = useRef(false);
   const activeRow = editorRowKey ?? rows.find(row => row.name === selectedPreset?.name)?.key;
   const creation = useRef<{ suggestion?: string; contextInitialized?: boolean; outputEdited?: boolean }>({});
+  const createBaseline = useRef<AgentSettingsDraft | null>(null);
+  if (creating && !createBaseline.current) createBaseline.current = form;
+  else if (!creating && createBaseline.current) createBaseline.current = null;
+  const createDirty = editorOpen && creating && !!createBaseline.current && draftDirty(form, createBaseline.current);
+  const discardCreation = useCallback(() => {
+    setAttemptedSave(false);
+    setEditorOpen(false);
+    modelActions.cancelModelPresetCreation();
+  }, [modelActions]);
+  const createGuard = useUnsavedDialogGuard({ dirty: createDirty, busy: creatingSaving, onDiscard: discardCreation });
   useEffect(() => {
     if (!creating) creation.current = {};
   }, [creating]);
@@ -284,10 +294,13 @@ export function ModelsSettings(props: ModelProps) {
   }
   function changeDialog(open: boolean, nested = false) {
     const setOpen = nested ? setAdvancedOpen : setEditorOpen;
+    if (!nested && !open && creating) {
+      createGuard.requestDismiss();
+      return;
+    }
     if (open || creating || !edits.needsCompletion()) {
       if (!nested) setAttemptedSave(false);
       setOpen(open);
-      if (!nested && !open && creating) modelActions.cancelModelPresetCreation();
       return;
     }
     void edits.commit().then(saved => {
@@ -390,7 +403,7 @@ export function ModelsSettings(props: ModelProps) {
       </SettingsRow>
       <SettingsRow title={t("settings.rows.provider")}>
         <ProviderPicker providers={[...providers.values()]} value={providers.has(form.provider) ? form.provider : ""}
-          emptyLabel={t("settings.byok.noConfiguredProviders")} showProviderLogos={showBrandLogos}
+          emptyLabel={form.provider || t("settings.byok.noConfiguredProviders")} showProviderLogos
           onAddProvider={trigger => props.onAddProvider(trigger, selectProvider)}
           onConfigureProvider={selectedProvider ? props.onConfigureProvider : undefined}
           onChange={selectProvider} />
@@ -407,7 +420,7 @@ export function ModelsSettings(props: ModelProps) {
       <SettingsRow title={t("settings.rows.model")}>
         <div ref={modelPickerWrap} className="w-full">
           <ModelIdPicker token={token} settings={settings} provider={form.provider} value={form.model}
-            showProviderLogos={showBrandLogos} onProviderOAuthLogin={onProviderOAuthLogin}
+            onProviderOAuthLogin={onProviderOAuthLogin}
             providerSigningIn={signingIn} onChange={selectModel} />
           {presetError(modelError, undefined, "model-preset-model-error")}
         </div>
@@ -588,25 +601,32 @@ export function ModelsSettings(props: ModelProps) {
                           <TruncatedLabelsHint>
                           <button type="button" aria-pressed={isSelected} aria-haspopup="dialog" {...configure}
                             className="col-span-2 grid min-w-0 grid-cols-subgrid items-center rounded-control text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                            {presetConfigured ? (
-                              <span className={cn("relative aspect-square min-w-8", primary ? "w-9 sm:w-[calc(var(--preset-title-size)*1.375+1.5rem)]" : "h-8")}>
-                                <span className="absolute inset-0">
-                                  <ProviderIcon provider={provider} showBrandLogos={showBrandLogos} fill />
-                                </span>
+                            <span className={cn("relative aspect-square min-w-8", primary ? "w-9 sm:w-[calc(var(--preset-title-size)*1.375+1.5rem)]" : "h-8")}>
+                              <span className="absolute inset-0 grid place-items-center">
+                                {presetConfigured ? <ProviderIcon provider={provider} fill />
+                                  : <ProviderPickerIcon provider={provider} unconfigured />}
                               </span>
-                            ) : (
-                              <span className="grid h-8 w-8 shrink-0 place-items-center">
-                                <ProviderPickerIcon provider={provider} showBrandLogos={showBrandLogos} unconfigured />
-                              </span>
-                            )}
+                            </span>
                             <span className="min-w-0 flex-1">
-                              <span className={cn("flex min-w-0 items-center gap-x-1.5 sm:gap-x-2", primary && "min-h-[30.25px] sm:min-h-0")}>
-                                <span className={cn("min-w-0 truncate font-medium text-foreground",
-                                  primary ? "text-[length:var(--preset-title-size)] leading-snug tracking-tight" : "text-[14px]")}>{name}</span>
-                                <PresetStatus index={orderIndex} motion={motion} />
+                              <span className="sm:flex sm:items-center sm:gap-2">
+                                <span className={cn("flex min-w-0 items-center gap-x-1.5 sm:gap-x-2", primary && "min-h-[30.25px] sm:min-h-0")}>
+                                  <span className={cn("min-w-0 truncate font-medium text-foreground",
+                                    primary ? "text-[length:var(--preset-title-size)] leading-snug tracking-tight" : "text-[14px]")}>{name}</span>
+                                  <PresetStatus index={orderIndex} motion={motion} />
+                                </span>
+                                {!presetConfigured && (
+                                  <span className={cn("block truncate text-[11px] font-medium text-amber-700 dark:text-amber-300 max-sm:mt-1 sm:max-w-[60%]",
+                                    primary ? "leading-5" : "leading-[18px]")}>
+                                    <span>{t("settings.models.providerSetupRequired")}</span>
+                                    {provider && provider !== "auto" && (
+                                      <span className={cn("ms-1", primary && "sm:sr-only")}> {findProvider(provider)?.label ?? provider}</span>
+                                    )}
+                                  </span>
+                                )}
                               </span>
                               {preset && (
-                                <span className={cn("mt-1 flex min-w-0 items-baseline gap-1.5 text-muted-foreground sm:gap-2", primary ? "text-[13px] leading-5" : "text-[12px]")}>
+                                <span className={cn("mt-1 flex min-w-0 items-baseline gap-1.5 text-muted-foreground sm:gap-2",
+                                  primary ? "text-[13px] leading-5" : "text-[12px]", !presetConfigured && "max-sm:sr-only")}>
                                   <span className="min-w-0 truncate">{preset.model}</span>
                                   <span className="max-w-[75%] shrink-0 truncate whitespace-pre">{formatModelContextWindow(preset.context_window_tokens)}{"  "}{preset.reasoning_effort || t("settings.values.default")}</span>
                                 </span>
@@ -644,11 +664,6 @@ export function ModelsSettings(props: ModelProps) {
                               else if (preset) changeModelCallOrder([...callOrder, preset.name]);
                             }} />
                         </div>
-                        {!presetConfigured && (
-                          <p className="col-[2/-1] mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                            {t("settings.models.providerSetupRequired")}
-                          </p>
-                        )}
                       </div>
                     </SettingsGroup>
                   </div>
@@ -703,6 +718,8 @@ export function ModelsSettings(props: ModelProps) {
       <Dialog open={editorOpen && (creating || !!selectedPreset)} onOpenChange={open => changeDialog(open)}>
         <DialogContent aria-describedby={undefined}
           onChangeCapture={edits.onChangeCapture} onFocusCapture={edits.onFocusCapture} onBlurCapture={edits.onBlurCapture}
+          onEscapeKeyDown={event => { if (creating) createGuard.guardEvent(event); }}
+          onPointerDownOutside={event => { if (creating) createGuard.guardEvent(event); }}
           className="relative max-h-[85dvh] w-[min(calc(100vw-2rem),40rem)] max-w-none gap-0 overflow-y-auto p-0"
           onOpenAutoFocus={focusImageInput.current ? event => {
             focusImageInput.current = false;
@@ -725,6 +742,7 @@ export function ModelsSettings(props: ModelProps) {
           {presetError(advancedOpen ? null : error, "settings-list-inset pb-4 text-[13px]")}
         </DialogContent>
       </Dialog>
+      {createGuard.confirmation}
     </div>
   );
 }

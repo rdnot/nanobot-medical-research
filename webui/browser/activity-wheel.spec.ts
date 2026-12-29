@@ -195,6 +195,29 @@ test("activity wheel, logos, trajectory growth, and exec session behaviors", asy
             await page.getByRole("button", { name: "Toggle theme" }).click();
             await expect.poll(() => page.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(dark);
           }
+          const preview = page.getByTestId("latest-activity-wheel");
+          const action = preview.getByText("Get workspace", { exact: true });
+          await expect(action).toBeVisible();
+          const source = preview.getByText("Linear", { exact: true });
+          if (width === 360) {
+            await expect(source).toBeVisible();
+            const gap = await source.evaluate(node =>
+              node.getBoundingClientRect().left - node.previousElementSibling!.getBoundingClientRect().right);
+            expect(gap).toBeCloseTo(8, 0);
+          } else {
+            const header = page.getByRole("button", { name: /^Calling Linear/ });
+            const baseline = (node: Element) => {
+              const probe = document.createElement("span");
+              probe.style.display = "inline-block";
+              node.appendChild(probe);
+              const y = probe.getBoundingClientRect().y;
+              probe.remove();
+              return y;
+            };
+            const titleY = await header.locator("[data-sheen-text]").evaluate(baseline);
+            expect(await action.evaluate(baseline)).toBeCloseTo(titleY, 0);
+            await expect(source).toHaveCount(0);
+          }
           for (const phase of ["end", "start", "error"]) {
             const section = page.getByRole("region", { name: phase, exact: true });
             const positions: number[] = [];
@@ -331,6 +354,24 @@ test("activity wheel, logos, trajectory growth, and exec session behaviors", asy
       const animCounts = await svg.locator("[data-trajectory-stroke]").evaluateAll((els) => els.map((el) => el.getAnimations().length));
       expect(animCounts.length).toBeGreaterThan(1);
       expect(animCounts.every((count) => count === 0)).toBe(true);
+
+      await page.goto(`${trajectoryUrl}&stage=1&tasks`);
+      const tasks = stage.getByTestId("trajectory-subagent-row");
+      await expect(tasks).toHaveCount(10);
+      await expect(svg.locator('[data-trajectory-stroke="async"]')).toHaveCount(10);
+      await expect.poll(async () => (await svg.boundingBox())?.width).toBeLessThanOrEqual(96);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(svg).toHaveCSS("width", "60px");
+      await expect(tasks.last()).toContainText("Review section 10");
+      await expect(stage.locator(".trajectory-rows-column")).toHaveCSS("padding-inline-start", "66px");
+      const forks = svg.locator('g:has(> [data-trajectory-stroke="async"])');
+      await tasks.last().hover();
+      await expect(forks.first()).not.toHaveCSS("opacity", "1");
+      await expect(forks.last()).toHaveCSS("opacity", "1");
+      await page.mouse.move(0, 0);
+      await expect(forks.first()).toHaveCSS("opacity", "1");
+      await page.setViewportSize({ width: 680, height: 580 });
+      await expect.poll(async () => (await svg.boundingBox())?.width).toBeGreaterThan(60);
     } finally {
       await page.close();
     }

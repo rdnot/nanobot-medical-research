@@ -14,11 +14,9 @@ import { SettingsFeature } from "@/components/settings/shared/SettingsFeature";
 import { SettingsTextEditor } from "@/components/settings/shared/SettingsTextEditor";
 import i18n, { loadAllLocaleResources, setAppLanguage } from "@/i18n";
 import { SharedProxyEditor } from "@/components/settings/shared/SharedProxyEditor";
+import { clearSettingsSearchHighlight, revealSettingsSearchTarget } from "@/components/settings/settings-search-reveal";
 
 describe("settings-overview", () => {
-  const thirdPartyBrandNotice =
-    "Product names, logos, and brands are property of their respective owners. Use is for identification only and does not imply endorsement.";
-
   function resetOverviewView() {
     cleanup();
     localStorage.removeItem(LOCAL_PREFS_STORAGE_KEY);
@@ -209,7 +207,7 @@ describe("settings-overview", () => {
     });
 
     it("persists reading size presets, custom size validation, keyboard editing, and cross-tab draft recovery", async () => {
-      const previous = { ...DEFAULT_LOCAL_PREFS, codeWrap: false, brandLogos: false, notificationSound: true };
+      const previous = { ...DEFAULT_LOCAL_PREFS, codeWrap: false, notificationSound: true };
       writeLocalPreferences(previous);
       renderSettingsView({ initialSection: "appearance", initialSettings: settingsPayload() });
       expect(screen.getByRole("radio", { name: "Standard reading text" })).toBeChecked();
@@ -280,16 +278,19 @@ describe("settings-overview", () => {
       }
     });
 
-    it("persists edit preview mode, shows brand logo tooltip, publishes settings, and handles pending empty Apps catalog", async () => {
-      renderSettingsView({ initialSection: "appearance", initialSettings: settingsPayload(), showSidebar: true });
+    it("persists edit preview mode, ignores legacy logo opt-outs, publishes settings, and handles pending empty Apps catalog", async () => {
+      localStorage.setItem(LOCAL_PREFS_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, brandLogos: false }));
+      renderSettingsView({ initialSection: "overview", initialSettings: settingsPayload(), showSidebar: true });
+      expect(screen.getByTestId("overview-logo-openai").querySelector("img")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+      expect(screen.queryByRole("switch", { name: "Brand logos" })).not.toBeInTheDocument();
       expect(screen.getByText("Edit preview")).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Diff" }));
       await waitFor(() => {
         const saved = JSON.parse(localStorage.getItem("nanobot-webui.settings-preferences") || "{}");
         expect(saved.fileEditDisplayMode).toBe("diff");
+        expect(saved).not.toHaveProperty("brandLogos");
       });
-      fireEvent.click(screen.getByRole("button", { name: "Brand logos" }));
-      expect(await screen.findByRole("tooltip")).toHaveTextContent(thirdPartyBrandNotice);
 
       resetOverviewView();
       const payload = settingsPayload();
@@ -591,7 +592,7 @@ describe("settings-search", () => {
   describe("Settings sidebar search", () => {
     installSettingsViewTestHooks();
 
-    it("expands from the magnifying glass, shows a popup only when matches exist, and collapses on Escape or outside click", async () => {
+    it("expands from the magnifying glass, shows a no-matches empty state for 0-match queries, and collapses on Escape or outside click", async () => {
       await setAppLanguage("en");
       const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
       renderSettingsView({
@@ -610,18 +611,25 @@ describe("settings-search", () => {
       expect(input).toHaveAttribute("aria-autocomplete", "list");
       expect(input).toHaveAttribute("aria-expanded", "false");
       expect(screen.queryByRole("listbox", { name: "Search settings" })).not.toBeInTheDocument();
+      expect(screen.queryByText("No matches")).not.toBeInTheDocument();
 
       await user.type(input, "zzzz-no-such-setting");
-      await waitFor(() => {
-        expect(screen.queryByRole("listbox", { name: "Search settings" })).not.toBeInTheDocument();
-      });
+      const empty = await screen.findByText("No matches");
+      expect(empty).toBeVisible();
+      expect(empty).toHaveAttribute("role", "status");
+      expect(screen.queryByRole("listbox", { name: "Search settings" })).not.toBeInTheDocument();
+      expect(input).toHaveAttribute("aria-expanded", "false");
+
+      await user.click(screen.getByRole("button", { name: "Clear search" }));
+      expect(screen.queryByText("No matches")).not.toBeInTheDocument();
+      expect(input).toHaveFocus();
 
       await user.keyboard("{Escape}");
       expect(screen.queryByRole("combobox", { name: "Search settings" })).not.toBeInTheDocument();
       await waitFor(() => expect(screen.getByRole("button", { name: "Search settings" })).toHaveFocus());
     });
 
-    it("jumps to the clicked setting across sections and collapses back to the icon", async () => {
+    it("jumps to the clicked setting across sections, highlights the target row, and collapses back to the icon", async () => {
       await setAppLanguage("en");
       const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
       renderSettingsView({
@@ -642,6 +650,151 @@ describe("settings-search", () => {
 
       const proxyInput = await screen.findByRole("textbox", { name: /proxy/i });
       await waitFor(() => expect(proxyInput).toHaveFocus());
+      const highlightHost = proxyInput.closest<HTMLElement>(".settings-row, [data-settings-highlight-host]");
+      expect(highlightHost).toHaveAttribute("data-settings-search-highlight", "true");
+    });
+
+    it("indexes Channels, Apps, MCP, Skills, Automations, user model presets, voice:model, and ProfileImport", async () => {
+      await setAppLanguage("en");
+      const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
+      const base = payloadWithRuntimeConfig();
+      const richSettings: SettingsPayload = {
+        ...base,
+        providers: [
+          { name: "openai", label: "OpenAI", configured: true },
+          { name: "anthropic", label: "Anthropic", configured: true },
+        ],
+        model_presets: [
+          ...base.model_presets,
+          {
+            name: "Fast Writer",
+            active: false,
+            is_default: false,
+            model: "anthropic/claude-sonnet-4-5",
+            provider: "anthropic",
+            resolved_provider: "anthropic",
+            max_tokens: 4096,
+            context_window_tokens: 200000,
+            temperature: 0.3,
+            reasoning_effort: null,
+          },
+        ],
+        model_call_order: ["primary", "Fast Writer"],
+        transcription: {
+          enabled: true,
+          provider: "openai",
+          provider_configured: true,
+          model: "whisper-1",
+          language: "",
+          max_duration_sec: 120,
+          max_upload_mb: 25,
+          providers: [{ name: "openai", label: "OpenAI", configured: true }],
+        },
+      };
+
+      window.nanobotHost = {};
+      try {
+        renderSettingsView({
+          initialSection: "overview",
+          showSidebar: true,
+          initialSettings: richSettings,
+          webuiCapabilities: ["webui.profile-import.v1"],
+        });
+
+        const searchFor = async (query: string) => {
+          await user.click(screen.getByRole("button", { name: "Search settings" }));
+          const input = screen.getByRole("combobox", { name: "Search settings" });
+          await user.type(input, query);
+          return screen.findByRole("listbox", { name: "Search settings" });
+        };
+
+        for (const [query, label] of [
+          ["Channels", /^Channels/],
+          ["Apps", /^Apps/],
+          ["Skills", /^Skills/],
+          ["Automations", /^Automations/],
+        ] as const) {
+          const list = await searchFor(query);
+          expect(within(list).getByRole("option", { name: label })).toBeVisible();
+          await user.keyboard("{Escape}");
+        }
+
+        // User model preset by model id & name
+        const presetList = await searchFor("claude-sonnet");
+        await user.click(within(presetList).getByRole("option", { name: /Fast Writer/ }));
+        const presetRow = await screen.findByTestId("model-call-order-row-Fast Writer");
+        await waitFor(() => expect(presetRow).toHaveAttribute("data-settings-search-highlight", "true"));
+
+        // voice:model inside Transcription dialog
+        const voiceList = await searchFor("Transcription Model");
+        await user.click(within(voiceList).getByRole("option", { name: /Model.*Transcription/i }));
+        const voiceModelRow = await waitFor(() => {
+          const node = document.querySelector<HTMLElement>('[data-settings-target="voice:model"]');
+          expect(node).not.toBeNull();
+          return node!;
+        });
+        await waitFor(() => expect(voiceModelRow).toHaveAttribute("data-settings-search-highlight", "true"));
+        await user.keyboard("{Escape}");
+
+        // ProfileImport on managed desktop hosts
+        const importList = await searchFor("Import nanobot data");
+        await user.click(within(importList).getByRole("option", { name: /Import nanobot data/i }));
+        const chooseSource = await screen.findByRole("button", { name: "Choose source" });
+        await waitFor(() => expect(chooseSource).toHaveFocus());
+        expect(chooseSource.closest('[data-settings-target="runtime:profile-import"]'))
+          .toHaveAttribute("data-settings-search-highlight", "true");
+
+        // MCP navigates to Apps and activates + highlights the MCP filter
+        const mcpList = await searchFor("MCP");
+        await user.click(within(mcpList).getByRole("option", { name: /^MCP/ }));
+        const mcpTarget = await waitFor(() => {
+          const node = document.querySelector<HTMLElement>('[data-settings-target="apps:mcp"]');
+          expect(node).not.toBeNull();
+          return node!;
+        });
+        await waitFor(() => expect(mcpTarget).toHaveAttribute("data-settings-search-highlight", "true"));
+        expect(within(mcpTarget).getByRole("radio")).toBeChecked();
+      } finally {
+        delete window.nanobotHost;
+      }
+
+      // ProfileImport is omitted when host lacks managed desktop capability
+      cleanup();
+      renderSettingsView({
+        initialSection: "overview",
+        showSidebar: true,
+        initialSettings: richSettings,
+        webuiCapabilities: [],
+      });
+      await user.click(screen.getByRole("button", { name: "Search settings" }));
+      await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Import nanobot data");
+      const empty = await screen.findByText("No matches");
+      expect(empty).toBeVisible();
+      expect(empty).toHaveAttribute("role", "status");
+    });
+
+    it("transfers and expires the visible highlight when revealing search targets", () => {
+      vi.useFakeTimers();
+      try {
+        render(
+          <div>
+            <div className="settings-row" data-settings-target="alpha"><button type="button">Alpha</button></div>
+            <div className="settings-row" data-settings-target="beta"><button type="button">Beta</button></div>
+          </div>,
+        );
+        const alpha = revealSettingsSearchTarget("alpha");
+        expect(alpha).toHaveAttribute("data-settings-search-highlight", "true");
+
+        const beta = revealSettingsSearchTarget("beta");
+        expect(alpha).not.toHaveAttribute("data-settings-search-highlight");
+        expect(beta).toHaveAttribute("data-settings-search-highlight", "true");
+
+        act(() => { vi.advanceTimersByTime(2000); });
+        expect(beta).not.toHaveAttribute("data-settings-search-highlight");
+      } finally {
+        clearSettingsSearchHighlight();
+        vi.useRealTimers();
+      }
     });
 
     it("opens nested capability dialogs when jumping to a deep setting", async () => {

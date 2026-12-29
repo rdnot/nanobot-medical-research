@@ -1,12 +1,17 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { useDirection } from "@radix-ui/react-direction";
 import { act, cleanup, fireEvent, render, screen, createEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi, describe, beforeEach } from "vitest";
 import { SettingsHint } from "@/components/settings/shared/SettingsHint";
+import { NumberInput, ReadOnlyRow } from "@/components/settings/shared/SettingsControls";
+import { moveOption } from "@/components/ui/form-control";
+import { SidebarPanel } from "@/components/ui/sidebar-panel";
 import { HoverHint, TooltipProvider } from "@/components/ui/tooltip";
 import { TruncatedLabelsHint } from "@/components/ui/truncated-text-tooltip";
 import { setAppLanguage } from "@/i18n";
 import { focusWithTab } from "./focus-with-tab";
-import { useState, useRef } from "react";
+import { type KeyboardEvent, useState, useRef } from "react";
 import { ComboboxOption, useComboboxNavigation } from "@/components/ui/combobox";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import userEvent, { PointerEventsCheckLevel } from "@testing-library/user-event";
@@ -20,7 +25,7 @@ import { mockBrowserFocus } from "./browser-focus";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { PersistentToast, ThreadToastViewport, TOAST_ACTION_MS, ToastProvider, useToast, type ToastNotice } from "@/components/ui/toast";
+import { MAX_VISIBLE_TOASTS, PersistentToast, ThreadToastViewport, TOAST_ACTION_MS, TOAST_NOTICE_MS, ToastProvider, useToast, type ToastNotice } from "@/components/ui/toast";
 import { ToggleButton } from "@/components/ui/toggle-button";
 
 describe("tooltip", () => {
@@ -575,32 +580,51 @@ describe("combobox", () => {
   }
 
   describe("combobox navigation", () => {
-    it("exposes listbox semantics and selects the active option from the keyboard", () => {
+    it("exposes listbox semantics, highlights the initial active option, keeps aria-selected bound to selectedValue, and preserves input focus on pointerdown", () => {
       render(<ComboboxHarness />);
 
       const input = screen.getByRole("combobox", { name: "Options" });
+      const alpha = screen.getByRole("option", { name: "Alpha" });
+      const beta = screen.getByRole("option", { name: "Beta" });
+      const gamma = screen.getByRole("option", { name: "Gamma" });
+
       expect(input).toHaveAttribute("aria-expanded", "true");
-      expect(screen.getByRole("option", { name: "Beta" })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
+      expect(beta).toHaveAttribute("aria-selected", "true");
+      expect(beta).toHaveAttribute("data-highlighted", "");
+      expect(alpha).toHaveAttribute("aria-selected", "false");
+      expect(alpha).not.toHaveAttribute("data-highlighted");
+      expect(input).toHaveAttribute("aria-activedescendant", beta.id);
 
       fireEvent.keyDown(input, { key: "ArrowDown" });
-      expect(screen.getByRole("option", { name: "Beta" })).toHaveAttribute(
-        "aria-selected",
-        "false",
-      );
-      expect(screen.getByRole("option", { name: "Gamma" })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
-      expect(input).toHaveAttribute(
-        "aria-activedescendant",
-        screen.getByRole("option", { name: "Gamma" }).id,
-      );
+      expect(beta).toHaveAttribute("aria-selected", "true");
+      expect(beta).not.toHaveAttribute("data-highlighted");
+      expect(gamma).toHaveAttribute("aria-selected", "false");
+      expect(gamma).toHaveAttribute("data-highlighted", "");
+      expect(input).toHaveAttribute("aria-activedescendant", gamma.id);
+
+      fireEvent.pointerMove(alpha, { pointerType: "mouse" });
+      expect(beta).toHaveAttribute("aria-selected", "true");
+      expect(alpha).toHaveAttribute("aria-selected", "false");
+      expect(alpha).not.toHaveAttribute("data-highlighted");
+
+      input.focus();
+      expect(input).toHaveFocus();
+      const pointerDown = createEvent.pointerDown(alpha, { pointerType: "mouse", button: 0 });
+      fireEvent(alpha, pointerDown);
+      expect(pointerDown.defaultPrevented).toBe(true);
+      const mouseDown = createEvent.mouseDown(alpha, { button: 0 });
+      fireEvent(alpha, mouseDown);
+      expect(mouseDown.defaultPrevented).toBe(true);
+      expect(input).toHaveFocus();
+
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      expect(gamma).toHaveAttribute("data-highlighted", "");
       fireEvent.keyDown(input, { key: "Enter" });
 
       expect(screen.getByRole("status", { name: "Selection" })).toHaveTextContent("Gamma");
+      expect(gamma).toHaveAttribute("aria-selected", "true");
+      expect(beta).toHaveAttribute("aria-selected", "false");
     });
 
     it("preserves native text editing keys", () => {
@@ -1034,6 +1058,126 @@ describe("segmented-control", () => {
       expect(summary).toBeChecked();
       expect(summary).toHaveFocus();
     });
+
+    it("keeps label clipping inside an inner span so option buttons do not clip coarse touch targets", () => {
+      render(<Example mode="tabs" />);
+      for (const tab of screen.getAllByRole("tab")) {
+        expect(tab).toHaveClass("segmented-control-option");
+        expect(tab).not.toHaveClass("truncate", "overflow-hidden", "overflow-x-clip");
+        const label = tab.firstElementChild;
+        expect(label?.tagName).toBe("SPAN");
+        expect(label).toHaveClass("overflow-x-clip", "text-ellipsis");
+      }
+    });
+
+    it("reverses horizontal ArrowLeft/ArrowRight navigation in RTL while preserving Home/End, vertical radio keys, and combobox caret keys", () => {
+      const previousDir = document.documentElement.dir;
+      try {
+        document.documentElement.dir = "rtl";
+        const onTabChange = vi.fn();
+        render(
+          <SegmentedControl
+            value="summary"
+            mode="tabs"
+            ariaLabel="RTL Views"
+            options={[
+              { value: "summary", label: "Summary" },
+              { value: "diff", label: "Diff" },
+              { value: "collapsed", label: "Collapsed" },
+            ]}
+            onChange={onTabChange}
+          />,
+        );
+        const summary = screen.getByRole("tab", { name: "Summary" });
+        const diff = screen.getByRole("tab", { name: "Diff" });
+        const collapsed = screen.getByRole("tab", { name: "Collapsed" });
+
+        summary.focus();
+        fireEvent.keyDown(summary, { key: "ArrowLeft" });
+        expect(onTabChange).toHaveBeenLastCalledWith("diff");
+        expect(diff).toHaveFocus();
+
+        fireEvent.keyDown(summary, { key: "ArrowRight" });
+        expect(onTabChange).toHaveBeenLastCalledWith("collapsed");
+        expect(collapsed).toHaveFocus();
+        cleanup();
+
+        render(<Example mode="radio" />);
+        const rSummary = screen.getByRole("radio", { name: "Summary" });
+        const rDiff = screen.getByRole("radio", { name: "Diff" });
+        const rCollapsed = screen.getByRole("radio", { name: "Collapsed diff" });
+        rSummary.focus();
+        fireEvent.keyDown(rSummary, { key: "ArrowLeft" });
+        expect(rDiff).toBeChecked();
+        expect(rDiff).toHaveFocus();
+        fireEvent.keyDown(rDiff, { key: "ArrowRight" });
+        expect(rSummary).toBeChecked();
+        expect(rSummary).toHaveFocus();
+        fireEvent.keyDown(rSummary, { key: "ArrowDown" });
+        expect(rDiff).toBeChecked();
+        fireEvent.keyDown(rDiff, { key: "End" });
+        expect(rCollapsed).toBeChecked();
+        fireEvent.keyDown(rCollapsed, { key: "Home" });
+        expect(rSummary).toBeChecked();
+        cleanup();
+
+        render(<div dir="ltr"><Example mode="radio" /></div>);
+        const ltrSummary = screen.getByRole("radio", { name: "Summary" });
+        const ltrDiff = screen.getByRole("radio", { name: "Diff" });
+        ltrSummary.focus();
+        fireEvent.keyDown(ltrSummary, { key: "ArrowRight" });
+        expect(ltrDiff).toBeChecked();
+
+        const preventDefault = vi.fn();
+        expect(moveOption({ key: "ArrowLeft", preventDefault } as unknown as KeyboardEvent, 0, 3, "combobox")).toBeUndefined();
+        expect(moveOption({ key: "ArrowRight", preventDefault } as unknown as KeyboardEvent, 0, 3, "combobox")).toBeUndefined();
+        expect(preventDefault).not.toHaveBeenCalled();
+        expect(moveOption({ key: "ArrowDown", preventDefault } as unknown as KeyboardEvent, 0, 3, "combobox")).toBe(1);
+        expect(preventDefault).toHaveBeenCalledOnce();
+      } finally {
+        document.documentElement.dir = previousDir;
+      }
+    });
+
+    it("uses logical RTL positioning for NumberInput, ReadOnlyRow, SidebarPanel, and range slider track fill", () => {
+      const { container } = render(
+        <>
+          <NumberInput value={120} min={0} max={500} suffix="ms" onChange={vi.fn()} />
+          <ReadOnlyRow title="Host" value="127.0.0.1" />
+          <SidebarPanel open width={320} floating aria-label="Details">
+            <span>Body</span>
+          </SidebarPanel>
+        </>,
+      );
+
+      const spinbutton = screen.getByRole("spinbutton");
+      expect(spinbutton).toHaveClass("pe-12");
+      expect(spinbutton).not.toHaveClass("pr-12");
+      const suffix = screen.getByText("ms");
+      expect(suffix).toHaveClass("end-3");
+      expect(suffix).not.toHaveClass("right-3");
+
+      const readOnlyVal = screen.getByText("127.0.0.1");
+      expect(readOnlyVal).toHaveClass("text-start", "sm:text-end");
+      expect(readOnlyVal).not.toHaveClass("text-left", "sm:text-right");
+
+      const panel = screen.getByRole("complementary", { name: "Details" });
+      expect(panel).toHaveClass("end-2");
+      expect(panel).not.toHaveClass("right-2");
+      expect(panel.firstElementChild).toHaveClass("end-2", "rtl:-translate-x-3");
+      expect(panel.firstElementChild).not.toHaveClass("right-2");
+      expect(container).toBeTruthy();
+
+      const appearanceSettingsCss = readFileSync(resolve(process.cwd(), "src/components/settings/overview/appearance-settings.css"), "utf8");
+      const workbenchLayoutCss = readFileSync(resolve(process.cwd(), "src/components/workbench/workbench-layout.css"), "utf8");
+      expect(appearanceSettingsCss).toContain("--slider-track-direction: to right");
+      expect(appearanceSettingsCss).toContain('[dir="rtl"] .background-blur-control');
+      expect(appearanceSettingsCss).toContain("--slider-track-direction: to left");
+      expect(appearanceSettingsCss).toContain("linear-gradient(var(--slider-track-direction)");
+      expect(appearanceSettingsCss).toContain("inset-inline-end: 10px");
+      expect(appearanceSettingsCss).toContain("margin-inline-end: auto");
+      expect(workbenchLayoutCss).toMatch(/\.file-preview-content\s*\{[^}]*inset-inline-start:\s*0\.5rem;[^}]*inset-inline-end:\s*auto;/s);
+    });
   });
 });
 
@@ -1170,6 +1314,8 @@ describe("toast", () => {
 
     rerender(<Harness dialogOpen={false} />);
     const threadViewport = screen.getByText("Pane notice").closest("body > [data-toast-viewport='thread']") as HTMLElement;
+    expect(threadViewport).toHaveClass("z-[89]");
+    expect(within(threadViewport).getByRole("status", { hidden: true })).toHaveTextContent("Pane notice");
     await waitFor(() => expect(threadViewport).toBeVisible());
     const threadAnchor = document.querySelector("[data-toast-anchor='thread']") as HTMLElement;
     const threadHost = threadAnchor.parentElement as HTMLElement;
@@ -1263,6 +1409,243 @@ describe("toast", () => {
     fireEvent.blur(undoBtn);
     act(() => vi.advanceTimersByTime(TOAST_ACTION_MS + 1));
     expect(expire).toHaveBeenCalledTimes(1);
+  });
+
+  it("pauses a timed Undo toast while held by a touch pointer and resumes on pointerup or pointercancel", () => {
+    vi.useFakeTimers();
+    const nowSpy = vi.spyOn(performance, "now").mockImplementation(() => Date.now());
+    const undo = vi.fn();
+    const expire = vi.fn();
+    try {
+      render(
+        <Trigger
+          notice={{
+            tone: "pending",
+            message: "Deleting task",
+            detail: "PR watch",
+            action: { label: "Undo", run: undo },
+            onExpire: expire,
+          }}
+        />,
+        { wrapper: ToastProvider },
+      );
+
+      const show = () => fireEvent.click(screen.getByText("Show"));
+
+      // 1. Touch hold on toast card pauses countdown, lifting outside on window resumes with remaining time.
+      show();
+      const card = screen.getByRole("status").closest(".toast-card") as HTMLElement;
+      expect(card.style.getPropertyValue("--toast-play-state")).toBe("running");
+      act(() => vi.advanceTimersByTime(3_000));
+      fireEvent.pointerEnter(card, { pointerType: "touch", pointerId: 1 });
+      fireEvent.pointerDown(card, { pointerType: "touch", pointerId: 1 });
+      expect(card.style.getPropertyValue("--toast-play-state")).toBe("paused");
+      act(() => vi.advanceTimersByTime(TOAST_ACTION_MS + 1));
+      expect(expire).not.toHaveBeenCalled();
+      expect(card).toBeInTheDocument();
+
+      fireEvent.pointerUp(window, { pointerType: "touch", pointerId: 1 });
+      expect(card.style.getPropertyValue("--toast-play-state")).toBe("running");
+      act(() => vi.advanceTimersByTime(TOAST_ACTION_MS - 3_001));
+      expect(expire).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(2));
+      expect(expire).toHaveBeenCalledTimes(1);
+
+      // 2. Touch cancel resumes countdown, while mouse hover keeps the toast paused independently.
+      show();
+      const secondCard = screen.getByRole("status").closest(".toast-card") as HTMLElement;
+      fireEvent.pointerEnter(secondCard, { pointerType: "mouse", pointerId: 2 });
+      fireEvent.pointerDown(secondCard, { pointerType: "touch", pointerId: 3 });
+      fireEvent.pointerCancel(secondCard, { pointerType: "touch", pointerId: 3 });
+      fireEvent.pointerLeave(secondCard, { pointerType: "touch", pointerId: 3 });
+      expect(secondCard.style.getPropertyValue("--toast-play-state")).toBe("paused");
+      act(() => vi.advanceTimersByTime(TOAST_ACTION_MS + 1));
+      expect(expire).toHaveBeenCalledTimes(1);
+
+      fireEvent.pointerLeave(secondCard, { pointerType: "mouse", pointerId: 2 });
+      expect(secondCard.style.getPropertyValue("--toast-play-state")).toBe("running");
+      act(() => vi.advanceTimersByTime(TOAST_ACTION_MS + 1));
+      expect(expire).toHaveBeenCalledTimes(2);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("pauses a 3s timed toast with details on hover and while its details popover is open", () => {
+    vi.useFakeTimers();
+    const expire = vi.fn();
+    render(
+      <Trigger
+        notice={{
+          tone: "info",
+          message: "Sync completed with warnings",
+          details: { label: "Details", render: () => <div>Diagnostics body</div> },
+          onExpire: expire,
+        }}
+      />,
+      { wrapper: ToastProvider },
+    );
+
+    fireEvent.click(screen.getByText("Show"));
+    const card = screen.getByRole("status").closest(".toast-card") as HTMLElement;
+    expect(card).toHaveAttribute("data-toast-timed", "true");
+    expect(card.style.getPropertyValue("--toast-play-state")).toBe("running");
+
+    fireEvent.pointerEnter(card, { pointerType: "mouse" });
+    expect(card.style.getPropertyValue("--toast-play-state")).toBe("paused");
+    act(() => vi.advanceTimersByTime(TOAST_NOTICE_MS + 500));
+    expect(expire).not.toHaveBeenCalled();
+
+    fireEvent.pointerLeave(card);
+    expect(card.style.getPropertyValue("--toast-play-state")).toBe("running");
+
+    const detailsBtn = screen.getByRole("button", { name: "Details" });
+    fireEvent.click(detailsBtn);
+    fireEvent.blur(detailsBtn);
+    expect(screen.getByText("Diagnostics body")).toBeVisible();
+    expect(card.style.getPropertyValue("--toast-play-state")).toBe("paused");
+    act(() => vi.advanceTimersByTime(TOAST_NOTICE_MS * 2));
+    expect(expire).not.toHaveBeenCalled();
+    expect(screen.getByText("Diagnostics body")).toBeVisible();
+
+    fireEvent.click(detailsBtn);
+    fireEvent.blur(detailsBtn);
+    expect(screen.queryByText("Diagnostics body")).toBeNull();
+    expect(card.style.getPropertyValue("--toast-play-state")).toBe("running");
+    act(() => vi.advanceTimersByTime(TOAST_NOTICE_MS + 1));
+    expect(expire).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("wraps timed action toast messages across lines and keeps persistent toasts unclamped", () => {
+    function WrappingHarness() {
+      const show = useToast();
+      return <>
+        <button
+          type="button"
+          onClick={() => show?.({
+            tone: "pending",
+            message: "Topic will be deleted",
+            detail: "Research notes: cross-platform layout and keyboard accessibility verification",
+            action: { label: "Undo", run: vi.fn() },
+          })}
+        >
+          Show timed
+        </button>
+        <ThreadToastViewport>
+          <PersistentToast tone="error" message="Detailed persistent error message that wraps freely" />
+        </ThreadToastViewport>
+      </>;
+    }
+
+    render(<WrappingHarness />, { wrapper: ToastProvider });
+    fireEvent.click(screen.getByRole("button", { name: "Show timed" }));
+
+    const timedStatus = screen.getByRole("status");
+    expect(timedStatus).not.toHaveClass("truncate");
+    expect(timedStatus).toHaveClass("whitespace-normal", "break-words", "line-clamp-3");
+
+    const persistentAlert = screen.getByRole("alert");
+    expect(persistentAlert).not.toHaveClass("truncate");
+    expect(persistentAlert).not.toHaveClass("line-clamp-3");
+    expect(persistentAlert).toHaveClass("whitespace-normal", "break-words");
+  });
+
+  it("caps visible toasts during bursts while preserving queued persistent errors and expiry callbacks", () => {
+    vi.useFakeTimers();
+    const expiredIds: number[] = [];
+    function BurstHarness() {
+      const show = useToast();
+      return <>
+        <button
+          type="button"
+          onClick={() => {
+            for (let i = 1; i <= 6; i++) show?.({ tone: "info", message: `Notice ${i}` });
+          }}
+        >
+          Burst info
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            for (let i = 1; i <= 5; i++) show?.({ tone: "error", message: `Failure ${i}` });
+          }}
+        >
+          Burst errors
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            for (let i = 1; i <= 4; i++) {
+              show?.({
+                tone: "pending",
+                message: `Delete ${i}`,
+                action: { label: "Undo", run: vi.fn() },
+                onExpire: () => expiredIds.push(i),
+              });
+            }
+          }}
+        >
+          Burst undo
+        </button>
+      </>;
+    }
+
+    render(<BurstHarness />, { wrapper: ToastProvider });
+
+    fireEvent.click(screen.getByRole("button", { name: "Burst info" }));
+    expect(screen.getAllByRole("status")).toHaveLength(MAX_VISIBLE_TOASTS);
+    expect(screen.queryByText("Notice 1")).toBeNull();
+    expect(screen.getByText("Notice 4")).toBeVisible();
+    expect(screen.getByText("Notice 6")).toBeVisible();
+    act(() => vi.advanceTimersByTime(TOAST_NOTICE_MS + 1));
+    expect(screen.queryByRole("status")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Burst errors" }));
+    expect(screen.getAllByRole("alert")).toHaveLength(MAX_VISIBLE_TOASTS);
+    expect(screen.queryByText("Failure 2")).toBeNull();
+    expect(screen.getByText("Failure 5")).toBeVisible();
+    const dismissButtons = screen.getAllByRole("button", { name: "Dismiss" });
+    fireEvent.click(dismissButtons[dismissButtons.length - 1]);
+    expect(screen.getAllByRole("alert")).toHaveLength(MAX_VISIBLE_TOASTS);
+    expect(screen.getByText("Failure 2")).toBeVisible();
+    while (screen.queryAllByRole("button", { name: "Dismiss" }).length > 0) {
+      fireEvent.click(screen.getAllByRole("button", { name: "Dismiss" })[0]);
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "Burst undo" }));
+    expect(screen.getAllByRole("status")).toHaveLength(MAX_VISIBLE_TOASTS);
+    expect(expiredIds).toEqual([]);
+    act(() => vi.advanceTimersByTime(TOAST_ACTION_MS + 1));
+    expect(expiredIds).toEqual([2, 3, 4]);
+    expect(screen.getByText("Delete 1")).toBeVisible();
+    act(() => vi.advanceTimersByTime(TOAST_ACTION_MS + 1));
+    expect(expiredIds).toEqual([2, 3, 4, 1]);
+  });
+
+  it("captures pointer events on non-interactive PersistentToast cards while keeping the viewport pass-through", () => {
+    function PointerHarness() {
+      const show = useToast();
+      return <>
+        <button type="button" onClick={() => show?.({ tone: "success", message: "Copied" })}>Show plain</button>
+        <ThreadToastViewport>
+          <PersistentToast tone="info" message="Reconnecting to local gateway..." />
+        </ThreadToastViewport>
+      </>;
+    }
+
+    render(<PointerHarness />, { wrapper: ToastProvider });
+    const persistentCard = screen.getByText("Reconnecting to local gateway...").closest(".toast-card") as HTMLElement;
+    const viewport = persistentCard.closest("[data-toast-viewport='thread']") as HTMLElement;
+    expect(viewport).toHaveClass("pointer-events-none");
+    expect(persistentCard).toHaveAttribute("data-toast-timed", "false");
+    expect(persistentCard).toHaveClass("pointer-events-auto");
+    expect(persistentCard).not.toHaveClass("toast-card-interactive");
+
+    fireEvent.click(screen.getByRole("button", { name: "Show plain" }));
+    const plainCard = screen.getByText("Copied").closest(".toast-card") as HTMLElement;
+    expect(plainCard).toHaveAttribute("data-toast-timed", "true");
+    expect(plainCard).not.toHaveClass("pointer-events-auto");
   });
 });
 

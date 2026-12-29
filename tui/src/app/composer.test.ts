@@ -225,7 +225,7 @@ describe("NanobotTui composer", () => {
       transport.sendAttachments = async (_content, options) => { sentOptions.push(options); return "accepted" }
       const app = NanobotTui.mount(s.renderer, options, transport,
         new MockTreeSitterClient({ autoResolveTimeout: 0 }), undefined,
-        { read: async () => ({ mimeType: "image/png", dataUrl: "data:image/png;base64,eA==" }), dispose: async () => {} })
+        { read: async () => ({ kind: "image", mimeType: "image/png", dataUrl: "data:image/png;base64,eA==" }), dispose: async () => {} })
       app.accept({ event: "attached", chat_id: "chat" })
       const ui = app as unknown as { ready: boolean; pathInspectionPending: boolean; composer: TextareaRenderable; draft: { imageCount: number }; status: { plainText: string } }
       await waitUntil(() => ui.ready)
@@ -291,7 +291,7 @@ describe("NanobotTui composer", () => {
       }
       const app = NanobotTui.mount(s.renderer, options, transport,
         new MockTreeSitterClient({ autoResolveTimeout: 0 }), undefined,
-        { read: async () => ({ mimeType: "image/png", dataUrl: "data:image/png;base64,eA==" }), dispose: async () => {} })
+        { read: async () => ({ kind: "image", mimeType: "image/png", dataUrl: "data:image/png;base64,eA==" }), dispose: async () => {} })
       app.accept({ event: "attached", chat_id: "chat" })
       const ui = app as unknown as { ready: boolean; composer: TextareaRenderable; draft: { imageCount: number }; status: { plainText: string } }
       await waitUntil(() => ui.ready)
@@ -319,6 +319,7 @@ describe("NanobotTui composer", () => {
       let disposed = false
       const clipboard: ClipboardImageReader = {
         read: async () => ({
+          kind: "image",
           mimeType: "image/png",
           dataUrl: "data:image/png;base64,AAEC/w==",
         }),
@@ -419,6 +420,7 @@ describe("NanobotTui composer", () => {
     {
       const clipboard: ClipboardImageReader = {
         read: async () => ({
+          kind: "image",
           mimeType: "image/png",
           dataUrl: "data:image/png;base64,AAEC/w==",
         }),
@@ -497,8 +499,12 @@ describe("NanobotTui composer", () => {
 
     {
       const sent: string[] = []
+      let mode: "text" | "empty" = "text"
       const clipboard: ClipboardImageReader = {
-        read: async () => { throw new Error("No image in clipboard") },
+        read: async () => {
+          if (mode === "text") return { kind: "text", text: "请检查 ∑x_i = π 🚀" }
+          throw new Error("Clipboard is empty")
+        },
         dispose: async () => undefined,
       }
       const s = await createRenderer({ width: 72, height: 20, screenMode: "alternate-screen" })
@@ -512,19 +518,44 @@ describe("NanobotTui composer", () => {
       )
       app.accept({ event: "attached", chat_id: "chat" })
       await waitUntil(() => (app as unknown as { ready: boolean }).ready)
-      const composer = (app as unknown as { composer: TextareaRenderable }).composer
-      composer.setText("start")
-      composer.submit()
-      await waitUntil(() => sent.length === 1)
+      const ui = app as unknown as {
+        composer: TextareaRenderable
+        status: { plainText: string }
+        transcript: Transcript
+      }
+      const transcriptRowsBefore = ui.transcript.root.getChildren().length
 
       s.mockInput.pressKey("v", { ctrl: true })
-      await waitUntil(() => s.captureCharFrame().includes("No image in clipboard") === true)
+      await waitUntil(() => ui.composer.plainText === "请检查 ∑x_i = π 🚀")
+      expect(ui.status.plainText).toBe("Ready")
+      expect(ui.transcript.root.getChildren()).toHaveLength(transcriptRowsBefore)
+      await s.flush()
+      expect(s.captureCharFrame()).not.toContain("×")
+
+      ui.composer.setText("start")
+      ui.composer.submit()
+      await waitUntil(() => sent.length === 1)
+      const rowsAfterSubmit = ui.transcript.root.getChildren().length
+
+      s.mockInput.pressKey("v", { ctrl: true })
+      await waitUntil(() => ui.composer.plainText === "请检查 ∑x_i = π 🚀")
+      expect(ui.transcript.root.getChildren()).toHaveLength(rowsAfterSubmit)
+
+      mode = "empty"
+      s.mockInput.pressKey("v", { ctrl: true })
+      await waitUntil(() => ui.status.plainText.includes("Clipboard is empty"))
+      await Bun.sleep(100)
+      await s.flush()
+      expect(s.captureCharFrame()).toContain("Clipboard is empty")
+      expect(s.captureCharFrame()).not.toContain("×")
+      expect(ui.transcript.root.getChildren()).toHaveLength(rowsAfterSubmit)
     }
 
     {
       const sent: string[] = []
       const clipboard: ClipboardImageReader = {
         read: async () => ({
+          kind: "image",
           mimeType: "image/png",
           dataUrl: "data:image/png;base64,AAEC/w==",
         }),
@@ -567,6 +598,7 @@ describe("NanobotTui composer", () => {
 
     {
       let resolveRead: ((image: {
+        kind: "image"
         mimeType: "image/png"
         dataUrl: string
       }) => void) | undefined
@@ -590,9 +622,103 @@ describe("NanobotTui composer", () => {
       s.mockInput.pressKey("v", { ctrl: true })
       await waitUntil(() => resolveRead !== undefined)
       s.renderer.destroy()
-      resolveRead?.({ mimeType: "image/png", dataUrl: "data:image/png;base64,AAAA" })
+      resolveRead?.({ kind: "image", mimeType: "image/png", dataUrl: "data:image/png;base64,AAAA" })
       await Bun.sleep(10)
       expect(disposed).toBeTrue()
+    }
+
+    {
+      const sent: string[] = []
+      const sentOptions: MessageOptions[] = []
+      const transport = client(sent, [], [], sentOptions)
+      transport.inspectAttachment = async (path) => ({
+        path,
+        name: "chart.png",
+        size: 6,
+        kind: "image",
+        mime: "image/png",
+        url: "/api/media/sig/chart",
+      })
+      const clipboard: ClipboardImageReader = {
+        read: async () => ({
+          kind: "image",
+          mimeType: "image/png",
+          dataUrl: "data:image/png;base64,AAEC/w==",
+        }),
+        dispose: async () => undefined,
+      }
+      const s = await createRenderer({
+        width: 88,
+        height: 24,
+        screenMode: "alternate-screen",
+        exitOnCtrlC: false,
+      })
+      const app = NanobotTui.mount(
+        s.renderer,
+        options,
+        transport,
+        new MockTreeSitterClient({ autoResolveTimeout: 0 }),
+        undefined,
+        clipboard,
+      )
+      app.accept({ event: "attached", chat_id: "chat" })
+      const ui = app as unknown as {
+        ready: boolean
+        composer: TextareaRenderable
+        draft: { imageCount: number }
+        pathInspectionPending: boolean
+      }
+      await waitUntil(() => ui.ready)
+
+      ui.composer.setText("initial turn")
+      ui.composer.submit()
+      await waitUntil(() => sent.length === 1)
+
+      ui.composer.setText("queued follow-up")
+      s.mockInput.pressTab()
+      await waitUntil(() => ui.composer.plainText === "")
+
+      s.mockInput.pressKey("v", { ctrl: true })
+      await waitUntil(() => ui.composer.plainText === "[Image #1] ")
+      await s.mockInput.typeText("check screenshot")
+
+      s.mockInput.pressArrow("up", { meta: true })
+      expect(ui.composer.plainText).toBe("queued follow-up\n\n[Image #1] check screenshot")
+      expect(ui.draft.imageCount).toBe(1)
+      expect(ui.composer.getLineHighlights(2)).toHaveLength(1)
+
+      ui.composer.submit()
+      await waitUntil(() => sent.length === 2)
+      expect(sent[1]).toBe("queued follow-up\n\n check screenshot")
+      expect(sentOptions[1]?.media).toEqual([{
+        data_url: "data:image/png;base64,AAEC/w==",
+        name: "clipboard-image-1.png",
+      }])
+
+      ui.composer.setText("queued before stop")
+      s.mockInput.pressTab()
+      await waitUntil(() => ui.composer.plainText === "")
+
+      s.mockInput.pressKey("v", { ctrl: true })
+      await waitUntil(() => ui.draft.imageCount === 1)
+      await s.mockInput.pasteBracketedText("/project/chart.png")
+      await waitUntil(() => !ui.pathInspectionPending && ui.draft.imageCount === 2)
+      expect(ui.composer.plainText).toBe("[Image #1] [Image #2: chart.png]")
+
+      s.mockInput.pressCtrlC()
+      await waitUntil(() => sent.at(-1) === "/stop")
+      expect(ui.composer.plainText).toBe("[Image #1] [Image #2: chart.png]\n\nqueued before stop")
+      expect(ui.draft.imageCount).toBe(2)
+      expect(ui.composer.getLineHighlights(0)).toHaveLength(2)
+
+      app.accept({ event: "turn_end", chat_id: "chat", turn_id: "turn", outcome: "cancelled" })
+      ui.composer.submit()
+      await waitUntil(() => sent.length === 4)
+      expect(sent[3]).toBe("[Image #2: chart.png]\n\nqueued before stop")
+      expect(sentOptions[3]?.media).toEqual([
+        { data_url: "data:image/png;base64,AAEC/w==", name: "clipboard-image-1.png" },
+        { path: "/project/chart.png", name: "chart.png" },
+      ])
     }
   })
 
@@ -999,6 +1125,107 @@ describe("NanobotTui composer", () => {
       app.accept({ event: "turn_end", chat_id: "chat", turn_id: "turn" })
       await Bun.sleep(1)
       expect(sent).toEqual(["start an active turn"])
+    }
+
+    {
+      const sent: string[] = []
+      const forks: Array<{ source: string; before: number; title?: string }> = []
+      const original = globalThis.fetch
+      globalThis.fetch = Object.assign(() => Promise.resolve(new Response(JSON.stringify({
+        schemaVersion: 3,
+        projection: "events",
+        events: [
+          { event: "user_message", chat_id: "chat", starts_turn: true, text: "first question", turn_id: "u1" },
+          { event: "stream_end", chat_id: "chat", text: "first reply", turn_id: "u1" },
+          { event: "user_message", chat_id: "chat", starts_turn: true, text: "second question", turn_id: "u2" },
+          { event: "stream_end", chat_id: "chat", text: "second reply", turn_id: "u2" },
+        ],
+        page: { has_more_before: false },
+      }))), { preconnect: original.preconnect })
+      const s = await createRenderer({ width: 88, height: 24, screenMode: "alternate-screen" })
+      const app = NanobotTui.mount(
+        s.renderer,
+        { ...options, apiUrl: "http://nanobot.test", apiToken: "secret" },
+        client(sent, [], [], [], forks),
+        new MockTreeSitterClient({ autoResolveTimeout: 0 }),
+      )
+      app.accept({ event: "attached", chat_id: "chat" })
+      const ui = app as unknown as {
+        ready: boolean
+        composer: TextareaRenderable
+        commandMenu: { visible: boolean; root: { getChildren(): unknown[] } }
+        mentionCandidates: Array<{ kind: "cli"; name: string; displayName: string; description: string }>
+        mentionMenu: { visible: boolean; root: { getChildren(): unknown[] } }
+        skillCandidates: SkillCandidate[]
+        skillMenu: { visible: boolean; root: { getChildren(): unknown[] } }
+        branchMenu: { visible: boolean; root: { getChildren(): unknown[] } }
+      }
+
+      try {
+        await waitUntil(() => ui.ready)
+        ui.mentionCandidates = [
+          { kind: "cli", name: "github", displayName: "GitHub", description: "CLI" },
+          { kind: "cli", name: "linear", displayName: "Linear", description: "CLI" },
+        ]
+        ui.skillCandidates = [
+          { name: "simplify", description: "Simplify code" },
+          { name: "verify", description: "Verify public behavior" },
+        ]
+
+        await s.mockInput.typeText("/se")
+        await s.flush()
+        expect(ui.commandMenu.visible).toBe(true)
+        const commandRows = ui.commandMenu.root.getChildren() as TextRenderable[]
+        const sessionsRow = commandRows.find((row) => row.plainText.includes("/sessions"))
+        if (!sessionsRow) throw new Error("/sessions row was not rendered")
+        ui.composer.blur()
+        await s.mockMouse.click(sessionsRow.x + 2, sessionsRow.y)
+        expect(ui.composer.plainText).toBe("/sessions")
+        expect(ui.commandMenu.visible).toBe(false)
+        expect(ui.composer.focused).toBe(true)
+
+        ui.composer.setText("")
+        await s.mockInput.typeText("ask @")
+        await s.flush()
+        expect(ui.mentionMenu.visible).toBe(true)
+        const mentionRows = ui.mentionMenu.root.getChildren() as TextRenderable[]
+        const linearRow = mentionRows.find((row) => row.plainText.includes("@linear"))
+        if (!linearRow) throw new Error("@linear row was not rendered")
+        ui.composer.blur()
+        await s.mockMouse.click(linearRow.x + 2, linearRow.y)
+        expect(ui.composer.plainText).toBe("ask @linear ")
+        expect(ui.mentionMenu.visible).toBe(false)
+        expect(ui.composer.focused).toBe(true)
+
+        ui.composer.setText("")
+        await s.mockInput.typeText("run $")
+        await s.flush()
+        expect(ui.skillMenu.visible).toBe(true)
+        const skillRows = ui.skillMenu.root.getChildren() as TextRenderable[]
+        const verifyRow = skillRows.find((row) => row.plainText.includes("$verify"))
+        if (!verifyRow) throw new Error("$verify row was not rendered")
+        ui.composer.blur()
+        await s.mockMouse.click(verifyRow.x + 2, verifyRow.y)
+        expect(ui.composer.plainText).toBe("run $verify ")
+        expect(ui.skillMenu.visible).toBe(false)
+        expect(ui.composer.focused).toBe(true)
+
+        ui.composer.setText("/branch")
+        ui.composer.submit()
+        await waitUntil(() => ui.branchMenu.visible)
+        await s.flush()
+        const branchRows = ui.branchMenu.root.getChildren() as TextRenderable[]
+        const secondBranch = branchRows.find((row) => row.plainText.includes("second reply"))
+        if (!secondBranch) throw new Error("branch row was not rendered")
+        ui.composer.blur()
+        await s.mockMouse.click(secondBranch.x + 2, secondBranch.y)
+        await waitUntil(() => forks.length === 1)
+        expect(forks[0]).toMatchObject({ source: "chat", before: 2 })
+        expect(ui.branchMenu.visible).toBe(false)
+        expect(ui.composer.focused).toBe(true)
+      } finally {
+        globalThis.fetch = original
+      }
     }
   })
 

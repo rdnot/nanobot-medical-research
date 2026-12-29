@@ -86,7 +86,7 @@ export function ProviderPicker({
   }
   const label = (row?: ProviderOption, current = false) => (
     <span className="flex min-w-0 items-center gap-2">
-      {row && showProviderLogos && <ProviderPickerIcon provider={row.name} showBrandLogos />}
+      {row && showProviderLogos && <ProviderPickerIcon provider={row.name} />}
       <span className={current ? "relative top-px truncate" : "truncate"}>{row?.label ?? emptyLabel}</span>
     </span>
   );
@@ -120,7 +120,7 @@ export function ProviderPicker({
 }
 
 export function ModelIdPicker({
-  token, settings, provider, models, value, showProviderLogos, emptyLabel, searchPlaceholder,
+  token, settings, provider, models, value, emptyLabel, searchPlaceholder,
   emptyMessage, onProviderOAuthLogin, providerSigningIn = false, onChange,
 }: {
   token: string;
@@ -128,7 +128,6 @@ export function ModelIdPicker({
   provider: string;
   models?: string[];
   value: string;
-  showProviderLogos: boolean;
   emptyLabel?: string;
   searchPlaceholder?: string;
   emptyMessage?: string;
@@ -227,7 +226,7 @@ export function ModelIdPicker({
   });
   const selectLabel = tx("settings.models.selectModel", "Select model");
   const icon = (unconfigured = false) => (
-    <ProviderPickerIcon provider={effective} showBrandLogos={showProviderLogos} unconfigured={unconfigured} />
+    <ProviderPickerIcon provider={effective} unconfigured={unconfigured} />
   );
 
   function hint() {
@@ -391,7 +390,7 @@ export function ModelIdPicker({
         {loading ? (
           <SkeletonStatus label={tx("settings.models.loadingModels", "Loading models...")} className="text-[12px]">
             {["w-3/5", "w-4/5", "w-1/2"].map(width => (
-              <div key={width} className="flex items-center justify-between gap-2 px-2 py-1.5">
+              <div key={width} className="flex min-h-8 [@media(pointer:coarse)]:min-h-11 items-center justify-between gap-2 px-2 py-1.5">
                 <div className="h-5 w-5 shrink-0 rounded-md bg-muted-foreground/20" />
                 <div className="min-w-0 flex-1">
                   {bar(`h-3 ${width}`, "flex h-[1.5em] items-center")}
@@ -429,12 +428,11 @@ export function ModelIdPicker({
   );
 }
 
-export function ProviderPickerIcon({ provider, showBrandLogos, unconfigured = false }: {
+export function ProviderPickerIcon({ provider, unconfigured = false }: {
   provider: string;
-  showBrandLogos: boolean;
   unconfigured?: boolean;
 }) {
-  if (!unconfigured && showBrandLogos && providerBrand(provider)) {
+  if (!unconfigured && providerBrand(provider)) {
     return <ProviderValueLogo provider={provider} surface="provider-picker" />;
   }
   const Icon = unconfigured ? CircleAlert : PROVIDER_ICONS[provider] ?? Hexagon;

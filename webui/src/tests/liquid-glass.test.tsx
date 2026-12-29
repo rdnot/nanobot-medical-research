@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ControlChevron } from "@/components/ui/control-chevron";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { floatingItemClassName, floatingPanelRowClassName } from "@/components/ui/floating-surface";
 import { Input } from "@/components/ui/input";
 import { DialogSearchRow } from "@/components/ui/search";
 import { Textarea } from "@/components/ui/textarea";
@@ -1457,6 +1458,204 @@ describe("touch-input", () => {
       expect(hasReducedTransparencyCustomBg).toBe(true);
       expect(hasWebkitBackdrop).toBe(true);
     });
+
+    it("prevents coarse-pointer touch hit-box overlaps and SegmentedControl clipping", async () => {
+      const css = await compiledGlobalCss(
+        'class="touch-target-hit icon-action segmented-control segmented-control-option absolute [@media(pointer:coarse)]:min-h-11"',
+      );
+      const coarseRules: Rule[] = [];
+      css.walkRules((rule) => {
+        if (rule.parent?.type === "atrule" && rule.parent.name === "media" && rule.parent.params === "(pointer: coarse)") {
+          coarseRules.push(rule);
+        }
+      });
+      const declsFor = (needle: string) =>
+        coarseRules
+          .filter((rule) => rule.selector.split(",").map((part) => part.trim()).includes(needle))
+          .flatMap((rule) => rule.nodes.filter((node) => node.type === "decl"));
+
+      // In-flow coarse touch controls reserve real horizontal layout width and keep ::before within 100% width.
+      for (const selector of [
+        ".touch-target-hit",
+        ':where(.icon-action:not(.thread-composer-round-action):not(.absolute))',
+        '[role="tab"]',
+        ".settings-control > button.settings-hover",
+        ".segmented-control > button",
+      ]) {
+        expect(declsFor(selector), selector).toContainEqual(expect.objectContaining({ prop: "min-width", value: "2.75rem" }));
+      }
+      for (const selector of [
+        ".touch-target-hit::before",
+        ".icon-action:not(.thread-composer-round-action)::before",
+        '[role="tab"]::before',
+        ".settings-control > button.settings-hover::before",
+        ".segmented-control > button::before",
+      ]) {
+        const widths = declsFor(selector).filter((decl) => decl.prop === "width").map((decl) => decl.value);
+        expect(widths, selector).toContain("100%");
+        expect(widths, selector).not.toContain("max(100%, 2.75rem)");
+        expect(widths, selector).not.toContain("max(100%, 2.5rem)");
+      }
+
+      // Stacked file-edit diff toggles reserve real 44px row height so adjacent rows do not overlap vertically.
+      expect(declsFor('[data-testid="file-edit-diff-toggle"]')).toContainEqual(
+        expect.objectContaining({ prop: "min-height", value: "2.75rem" }),
+      );
+
+      // SegmentedControl options must not clip their own ::before touch targets.
+      const segmentedDecls = declsFor(".segmented-control > button");
+      expect(segmentedDecls).toContainEqual(expect.objectContaining({ prop: "overflow", value: "visible" }));
+      expect(segmentedDecls).not.toContainEqual(expect.objectContaining({ prop: "overflow-x", value: "clip" }));
+
+      // Stacked floating menu items and panel rows use real 44px coarse row height instead of overhanging ::before.
+      for (const classList of [floatingItemClassName, floatingPanelRowClassName]) {
+        expect(classList.split(/\s+/)).not.toContain("touch-target-hit");
+        expect(classList.split(/\s+/)).toContain("[@media(pointer:coarse)]:min-h-11");
+      }
+    });
+  });
+});
+
+describe("locale-typography", () => {
+  it("routes font-sans through --font-sans, defines locale-aware CJK stacks, and scopes Open Sans Fallback to Latin", async () => {
+    const css = await compiledGlobalCss('class="windows font-sans"');
+    const splitTopLevelSelectors = (selector: string): string[] => {
+      const parts: string[] = [];
+      let depth = 0;
+      let start = 0;
+      for (let i = 0; i < selector.length; i += 1) {
+        if (selector[i] === "(") depth += 1;
+        else if (selector[i] === ")") depth = Math.max(0, depth - 1);
+        else if (selector[i] === "," && depth === 0) {
+          parts.push(selector.slice(start, i).trim());
+          start = i + 1;
+        }
+      }
+      parts.push(selector.slice(start).trim());
+      return parts.filter(Boolean);
+    };
+
+    const rulesBySelector = new Map<string, Record<string, string>>();
+    const fallbackFaces: Array<{ style: string; unicodeRange: string }> = [];
+
+    css.walkRules((rule) => {
+      const decls: Record<string, string> = {};
+      rule.walkDecls((decl) => {
+        decls[decl.prop] = decl.value.trim();
+      });
+      for (const selector of splitTopLevelSelectors(rule.selector)) {
+        rulesBySelector.set(selector, { ...rulesBySelector.get(selector), ...decls });
+      }
+    });
+
+    css.walkAtRules("font-face", (atRule) => {
+      const decls: Record<string, string> = {};
+      atRule.walkDecls((decl) => {
+        decls[decl.prop] = decl.value.trim();
+      });
+      if (decls["font-family"]?.replaceAll('"', "") === "Open Sans Fallback") {
+        fallbackFaces.push({
+          style: decls["font-style"] ?? "",
+          unicodeRange: decls["unicode-range"] ?? "",
+        });
+      }
+    });
+
+    const simplifiedFonts = [
+      "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei",
+    ];
+
+    for (const selector of [".font-sans", "body"]) {
+      const family = rulesBySelector.get(selector)?.["font-family"] ?? "";
+      expect(family, selector).toContain("var(--font-sans");
+      for (const scFont of simplifiedFonts) {
+        expect(family, `${selector} should not hardcode ${scFont}`).not.toContain(scFont);
+      }
+    }
+
+    for (const selector of [":root", ":root.windows"]) {
+      const stack = rulesBySelector.get(selector)?.["--font-sc"] ?? "";
+      for (const font of simplifiedFonts) expect(stack, selector).toContain(`"${font}"`);
+      expect(stack, selector).toMatch(selector === ":root" ? /^"PingFang SC"/ : /^"Microsoft YaHei UI"/);
+    }
+    const simplifiedSelectors = ["zh-CN", "zh-Hans", "zh-SG"].map(lang => `:is(:root, [lang]):lang(${lang})`);
+    for (const selector of [":root", ...simplifiedSelectors]) {
+      const stack = rulesBySelector.get(selector)?.["--font-sans"] ?? "";
+      expect(stack, selector).toMatch(/^"Open Sans",\s*"Open Sans Fallback",\s*var\(--font-sc\)/);
+      expect(rulesBySelector.get(selector)?.["--font-reading"], selector).toBe("var(--font-sans)");
+    }
+
+    const localeExpectations: Array<{ selector: string; expected: string[] }> = [
+      {
+        selector: ":is(:root, [lang]):lang(zh-TW)",
+        expected: [
+          "Open Sans",
+          "Open Sans Fallback",
+          "PingFang TC",
+          "Noto Sans CJK TC",
+          "Noto Sans TC",
+          "Microsoft JhengHei UI",
+          "Microsoft JhengHei",
+        ],
+      },
+      {
+        selector: ":is(:root, [lang]):lang(zh-Hant)",
+        expected: ["PingFang TC", "Noto Sans TC", "Microsoft JhengHei"],
+      },
+      {
+        selector: ":is(:root, [lang]):lang(ja)",
+        expected: [
+          "Open Sans",
+          "Open Sans Fallback",
+          "Hiragino Sans",
+          "Hiragino Kaku Gothic ProN",
+          "Noto Sans CJK JP",
+          "Noto Sans JP",
+          "Yu Gothic UI",
+          "Yu Gothic",
+          "Meiryo",
+        ],
+      },
+      {
+        selector: ":is(:root, [lang]):lang(ko)",
+        expected: [
+          "Open Sans",
+          "Open Sans Fallback",
+          "Apple SD Gothic Neo",
+          "Noto Sans CJK KR",
+          "Noto Sans KR",
+          "Malgun Gothic",
+        ],
+      },
+    ];
+
+    for (const { selector, expected } of localeExpectations) {
+      const decls = rulesBySelector.get(selector);
+      const stack = decls?.["--font-sans"] ?? "";
+      expect(decls?.["--font-reading"], selector).toBe("var(--font-sans)");
+      for (const font of expected) {
+        expect(stack, `${selector} missing ${font}`).toContain(font);
+      }
+      expect(stack, selector).not.toContain("var(--font-sc)");
+      for (const scFont of simplifiedFonts) {
+        expect(stack, `${selector} leaked ${scFont}`).not.toContain(scFont);
+      }
+    }
+
+    expect(fallbackFaces).toHaveLength(2);
+    expect(fallbackFaces.map((face) => face.style).sort()).toEqual(["italic", "normal"]);
+    for (const face of fallbackFaces) {
+      expect(face.unicodeRange, face.style).toContain("U+0000-024F");
+      const ranges = face.unicodeRange.split(",").map((part) => part.trim());
+      for (const range of ranges) {
+        const match = range.match(/^U\+([0-9A-Fa-f]+)(?:-([0-9A-Fa-f]+))?$/);
+        expect(match, `valid unicode-range token ${range}`).not.toBeNull();
+        const start = Number.parseInt(match![1], 16);
+        const end = match![2] ? Number.parseInt(match![2], 16) : start;
+        expect(end < 0x0400 || start >= 0x1E00, `${range} overlaps non-Latin script`).toBe(true);
+        expect(end < 0x3000 || start >= 0xFEFF, `${range} overlaps CJK/Hangul range`).toBe(true);
+      }
+    }
   });
 });
 

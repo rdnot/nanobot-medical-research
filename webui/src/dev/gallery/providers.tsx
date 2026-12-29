@@ -86,7 +86,6 @@ function ProvidersPreview() {
   const [visibleKeys, setVisibleKeys] = useState<Record<string, boolean>>({});
   const [editingKeys, setEditingKeys] = useState<Record<string, boolean>>({});
   const [entry, setEntry] = useState<ProviderSettingsEntry | null>(null);
-  const [showBrandLogos, setShowBrandLogos] = useState(true);
   const [notice, setNotice] = useState<{ key: string; name?: string } | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const nextCustomId = useRef(1);
@@ -145,14 +144,11 @@ function ProvidersPreview() {
         trigger.current = event.currentTarget;
         setEntry({ kind: "add" });
       }}>{t("settings.providers.addProvider")}</Button>
-      <Button variant="ghost" aria-pressed={showBrandLogos} onClick={() => setShowBrandLogos((current) => !current)}>
-        {g(showBrandLogos ? "controls.providers.builtInIcons" : "controls.providers.brandIcons")}
-      </Button>
     </div>
     <p role="status" className="text-xs text-muted-foreground">
       {notice ? g(`controls.providers.${notice.key}`, { name: notice.name }) : g("controls.providers.configured", { count: payload.providers.filter((provider) => provider.configured).length })}
     </p>
-    {entry ? <ProvidersSettings entry={entry} settings={payload} showBrandLogos={showBrandLogos}
+    {entry ? <ProvidersSettings entry={entry} settings={payload}
       onClose={() => setEntry(null)} onCloseAutoFocus={(event) => { event.preventDefault(); trigger.current?.focus(); }}
       onProviderAdded={() => setNotice({ key: "providerAdded" })}
       nanobotFeatures={null} featureAction={null} capabilityError={null} providerForms={drafts}
@@ -162,6 +158,11 @@ function ProvidersPreview() {
       onToggleProviderKeyEditing={(name) => setEditingKeys((current) => ({ ...current, [name]: !current[name] }))}
       onChangeProviderForm={(name, values) => setDrafts((current) => ({ ...current, [name]: { ...current[name], ...values } }))}
       onSaveProvider={saveProvider} onCreateCustomProvider={createCustomProvider}
+      onDeleteProvider={name => {
+        setPayload(current => ({ ...current, providers: current.providers.flatMap(row => row.name !== name
+          ? [row] : row.is_custom ? [] : [{ ...row, configured: false, api_base: null, api_key_hint: null }]) }));
+        setNotice(null);
+      }}
       onTestProvider={async (params) => ({
         ok: true,
         status: "ok",
@@ -180,5 +181,5 @@ export const providerExamples: ComponentExample[] = [
   ], Preview: ProvidersPreview,
     description: "controls.providers.description",
     options: "controls.providers.options",
-    code: '<ProvidersSettings entry={{ kind: "manage" }} settings={settings} providerForms={drafts} showBrandLogos={true} onSaveProvider={save} onCreateCustomProvider={create} {...callbacks} />' },
+    code: '<ProvidersSettings entry={{ kind: "manage" }} settings={settings} providerForms={drafts} onSaveProvider={save} onCreateCustomProvider={create} {...callbacks} />' },
 ];

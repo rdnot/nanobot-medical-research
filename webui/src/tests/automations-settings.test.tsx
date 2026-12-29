@@ -741,6 +741,44 @@ describe("Automation task list and detail sheet", () => {
       expect(screen.queryByRole("button", { name: /PR watch/ }) !== null).toBe(operation === "Undo");
     }
 
+    for (const trigger of ["beforeunload", "pagehide", "unmount"] as const) {
+      resetAutomationsView();
+      const removeFlushed = vi.fn().mockResolvedValue(undefined);
+      const removeUndone = vi.fn().mockResolvedValue(undefined);
+      const secondTask: SessionAutomationJob = { ...task, id: "second-job-id", name: "Daily digest" };
+      function FlushHarness() {
+        const { stage } = useAutomationDeletion();
+        return <>
+          <button type="button" onClick={() => stage(task, removeFlushed)}>Stage first</button>
+          <button type="button" onClick={() => stage(secondTask, removeUndone)}>Stage second</button>
+        </>;
+      }
+      const view = render(
+        <ToastProvider><AutomationDeletionProvider><FlushHarness /></AutomationDeletionProvider></ToastProvider>,
+      );
+      vi.useFakeTimers();
+      fireEvent.click(screen.getByRole("button", { name: "Stage first" }));
+      fireEvent.click(screen.getByRole("button", { name: "Stage second" }));
+      const undoButtons = screen.getAllByRole("button", { name: "Undo" });
+      expect(undoButtons).toHaveLength(2);
+      fireEvent.click(undoButtons[1]);
+      expect(removeFlushed).not.toHaveBeenCalled();
+      expect(removeUndone).not.toHaveBeenCalled();
+
+      if (trigger === "unmount") {
+        view.unmount();
+      } else {
+        act(() => { window.dispatchEvent(new Event(trigger)); });
+        expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+        // Subsequent lifecycle events or timer ticks must not invoke remove() a second time.
+        act(() => { window.dispatchEvent(new Event(trigger === "beforeunload" ? "pagehide" : "beforeunload")); });
+        view.unmount();
+      }
+      await act(async () => { await vi.advanceTimersByTimeAsync(TOAST_ACTION_MS); });
+      expect(removeFlushed, trigger).toHaveBeenCalledTimes(1);
+      expect(removeUndone, trigger).not.toHaveBeenCalled();
+    }
+
     resetAutomationsView();
     const save = vi.fn();
     function EditorHarness() {
@@ -1010,5 +1048,25 @@ describe("Automation task list and detail sheet", () => {
     expect(nameErrorId).toBeTruthy();
     expect(document.getElementById(nameErrorId!)).toHaveAttribute("role", "alert");
     expect(within(dialog).getByRole("textbox", { name: "Run date" })).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("guards dirty AutomationEditDialog drafts against accidental Escape and backdrop dismissal", async () => {
+    const onOpenChange = vi.fn();
+    render(<AutomationEditDialog job={task} saving={false} onOpenChange={onOpenChange} onSave={vi.fn()} />);
+    const dialog = screen.getByRole("dialog", { name: "Edit task" });
+    const nameInput = within(dialog).getByRole("textbox", { name: "Name" });
+    fireEvent.change(nameInput, { target: { value: "Edited PR watch" } });
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    let confirm = await screen.findByRole("alertdialog", { name: "Unsaved changes" });
+    expect(onOpenChange).not.toHaveBeenCalled();
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(nameInput).toHaveValue("Edited PR watch");
+
+    fireEvent.pointerDown(dialog.closest("[data-dialog-backdrop]")!);
+    confirm = await screen.findByRole("alertdialog", { name: "Unsaved changes" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 });
