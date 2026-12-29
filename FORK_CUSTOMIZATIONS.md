@@ -21,7 +21,7 @@ is marked `# UPSTREAM` where that helps during merges.
   the SearXNG provider when set.
 - `_pinned_dns()`: `_fetch_curl_cffi` gives libcurl the SSRF-checked addresses of each direct hop
   (`CURLOPT_RESOLVE`), so it never resolves the name a second time. That closes the DNS-rebinding gap and
-  avoids the c-ares resolver curl_cffi uses since 0.17, which timed out on 27 of 340 requests on Windows
+  avoids the c-ares resolver curl_cffi uses since 0.17, which timed out on 54 of 660 requests on Windows
   (0 of 300 when pinned). Proxied hops are not pinned: the proxy owns DNS.
 - `_fetch_raw` → `_fetch_curl_cffi` (Chrome impersonation, manual redirect loop with per-hop
   SSRF validation) → `_fetch_httpx` (upstream `PinnedDNSAsyncTransport` + `ProxyRoutes` routing +
