@@ -919,7 +919,8 @@ function classifyMessageBlocks(units: DisplayUnit[], isStreaming: boolean, activ
       lastCompactionIndex = index;
     } else if (unit.type === "message") {
       if (unit.message.role === "user") lastUser = unit.message;
-      if (unit.message.role === "assistant") lastReply = unit.message;
+      // FORK: "Copy last reply" means the answer, not the tools recap that follows it.
+      if (unit.message.role === "assistant" && unit.message.kind !== "tools_summary") lastReply = unit.message;
     }
     if (!isStreaming) continue;
     if (unit.type === "message" && unit.message.role === "user") {
