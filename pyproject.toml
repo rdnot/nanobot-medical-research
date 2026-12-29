@@ -42,7 +42,9 @@ dependencies = [
     # plain `pip install -e .` / `uv sync` / Docker build works out of the box and
     # `uv sync` never prunes them. PyMuPDF is AGPL-3.0: review its terms before
     # shipping a product built on this fork (pypdf is used when it is absent).
-    "curl_cffi>=0.16.3,<1.0.0",
+    # curl_cffi stays below 0.17: that release moved to the c-ares resolver, and about 1 in 12
+    # requests then fails with "Resolving timed out" (0 in 90 on 0.16.3; ECH=grease does not help).
+    "curl_cffi>=0.16.3,<0.17",
     "trafilatura>=2.3.1,<3.0.0",
     "markdownify>=1.2.3,<2.0.0",
     "pymupdf>=2.0,<3.0.0",
