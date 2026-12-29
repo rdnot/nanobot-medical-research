@@ -240,6 +240,7 @@ async def test_browser_tier_serves_generic_js_shell_site(monkeypatch):
     fetch_call = next(c["fetch"] for c in calls if "fetch" in c)
     assert callable(fetch_call["page_action"])  # DOM capture runs for every site
     assert fetch_call["network_idle"] is False
+    assert fetch_call["load_dom"] is True  # Scrapling 0.5.4 defaults to DOMContentLoaded only
     assert calls[0]["session"]["solve_cloudflare"] is False
 
 

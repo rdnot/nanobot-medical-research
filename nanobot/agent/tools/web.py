@@ -856,6 +856,9 @@ async def _fetch_scrapling(
                     # network_idle never settles on Reddit/CF sites; rely on the
                     # load event plus the page action instead.
                     "network_idle": False,
+                    # Scrapling 0.5.4 stops at DOMContentLoaded by default; content that
+                    # scripts add on the load event would be missing.
+                    "load_dom": True,
                     "timeout": 30000 if solve_cf else 45000,
                 }
                 fetch_kwargs["page_action"] = page_action
