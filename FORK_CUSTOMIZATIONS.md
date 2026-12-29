@@ -102,7 +102,9 @@ is marked `# UPSTREAM` where that helps during merges.
   summary is never merged into the answer) and `components/thread/ThreadMessages.tsx`
   (no `contextBlockKey` — so no Copy/actions menu — and kept out of `classifyMessageBlocks`'
   `activeAnswers`, next to `compaction`, so the folded activity trace stays on the real answer;
-  no fork action or source badges on the summary).
+  no fork action or source badges on the summary). `classifyMessageBlocks`' `lastReply` (the
+  copy-last-reply shortcut) and `lib/received-turn-reply.ts` `isReplyBoundary` (browser notification
+  previews) also skip it, because the recap follows the answer.
 - TUI: `client/types.ts`, `client/api.ts` (history: own row, never overwrites the answer) and
   `app/app.ts` (live: own row, never `finalMessage`).
 - `nanobot/webui/transcript.py`: the thread history endpoint replays the summary with its kind
@@ -173,6 +175,11 @@ is marked `# UPSTREAM` where that helps during merges.
 - Core dependencies (not an extra, so `uv sync`/`pip install -e .` always carry them):
   `curl_cffi`, `trafilatura`, `markdownify`, `pymupdf`; the scrapling branch adds
   `scrapling[fetchers]` and its Dockerfile pre-installs the Patchright Chromium build.
+- `curl_cffi` is held below 0.17. From 0.17 its libcurl uses the c-ares resolver; measured on Windows,
+  24 of 300 requests on 0.17.0/0.18.0 failed with "Resolving timed out" against 0 of 150 on 0.16.3,
+  each one stalling the fetch for up to 30 s before the next tier. `CurlOpt.ECH = "grease"` does not
+  fix it. On the scrapling branch the cap resolves Scrapling to 0.5.1 (0.5.4 needs curl_cffi 0.17.1).
+  Related report: https://github.com/lexiforest/curl_cffi/issues/900. Re-measure before lifting it.
 - Coverage `fail_under` kept at upstream's value.
 
 ### `scripts/install-fork.sh`, `scripts/install-fork.ps1`, `.github/workflows/fork-release.yml`
@@ -238,11 +245,10 @@ When merging upstream changes:
    (only `web.py` should conflict).
 
 ## Last verified
-Dec 27 2026 — merged upstream `aa76482f6` (6 commits: dead-code removal, local triggers in isolated
-subagents, WebUI light glass / search highlight / confirmations). Two silent breaks fixed: `write_file`'s
-`auto` budget now reads `runtime_resolver.runtime` (upstream deleted `current()`), and the tools summary is
-no longer published on the internal `system` channel used by subagents and scheduled checks. All fork
-tests, verify scripts, ruff, basedpyright, WebUI/TUI suites green.
+Dec 29 2026 — merged upstream `5fea652d5` (51 commits: WebUI shortcuts, command palette, HTML preview and
+RTL layout, phone pairing by QR code, TUI Ctrl+C/clipboard hardening, cron/memory/MCP fixes, session and
+provider refactors). Two clashes with the tools recap fixed: upstream's new copy-last-reply shortcut copied
+the recap instead of the answer, and the recap blanked the reply preview in browser notifications.
 
 ## Related Skill
 - `nanobot-fork-upstream-merge` - Complete guide to merging upstream changes while preserving these customizations
