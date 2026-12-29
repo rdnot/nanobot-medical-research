@@ -19,6 +19,10 @@ is marked `# UPSTREAM` where that helps during merges.
 - `WebFetchConfig.use_jina_reader` defaults to `False` — upstream moved the class to
   `nanobot/agent/tools/web_config.py`, so the fork default lives there now; `DEFAULT_SEARXNG_URL` constant forces
   the SearXNG provider when set.
+- `_pinned_dns()`: `_fetch_curl_cffi` gives libcurl the SSRF-checked addresses of each direct hop
+  (`CURLOPT_RESOLVE`), so it never resolves the name a second time. That closes the DNS-rebinding gap and
+  avoids the c-ares resolver curl_cffi uses since 0.17, which timed out on 27 of 340 requests on Windows
+  (0 of 300 when pinned). Proxied hops are not pinned: the proxy owns DNS.
 - `_fetch_raw` → `_fetch_curl_cffi` (Chrome impersonation, manual redirect loop with per-hop
   SSRF validation) → `_fetch_httpx` (upstream `PinnedDNSAsyncTransport` + `ProxyRoutes` routing +
   `nanobot.execution.http.open_redirected_get`, every hop checked by `_validate_url_safe`, redirect
@@ -175,11 +179,9 @@ is marked `# UPSTREAM` where that helps during merges.
 - Core dependencies (not an extra, so `uv sync`/`pip install -e .` always carry them):
   `curl_cffi`, `trafilatura`, `markdownify`, `pymupdf`; the scrapling branch adds
   `scrapling[fetchers]` and its Dockerfile pre-installs the Patchright Chromium build.
-- `curl_cffi` is held below 0.17. From 0.17 its libcurl uses the c-ares resolver; measured on Windows,
-  24 of 300 requests on 0.17.0/0.18.0 failed with "Resolving timed out" against 0 of 150 on 0.16.3,
-  each one stalling the fetch for up to 30 s before the next tier. `CurlOpt.ECH = "grease"` does not
-  fix it. On the scrapling branch the cap resolves Scrapling to 0.5.1 (0.5.4 needs curl_cffi 0.17.1).
-  Related report: https://github.com/lexiforest/curl_cffi/issues/900. Re-measure before lifting it.
+- Floors: `curl_cffi>=0.18.0`, and `scrapling[fetchers]>=0.5.4` on the scrapling branch. Do not go below
+  Scrapling 0.5.4: earlier releases install `orjson`, which has unpatched vulnerabilities, and
+  `discord.py` uses `orjson` for its traffic whenever it is installed.
 - Coverage `fail_under` kept at upstream's value.
 
 ### `scripts/install-fork.sh`, `scripts/install-fork.ps1`, `.github/workflows/fork-release.yml`

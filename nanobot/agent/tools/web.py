@@ -373,6 +373,21 @@ def _fetch_headers(user_agent: str, *, impersonating: bool) -> dict[str, str]:
     return {"User-Agent": user_agent}
 
 
+def _pinned_dns(url: str, ips: tuple[str, ...]) -> list[str]:
+    """FORK: ``CURLOPT_RESOLVE`` entries that make libcurl dial the SSRF-checked addresses.
+
+    Without them libcurl resolves the name again: that lookup is unchecked (DNS rebinding),
+    and since curl_cffi 0.17 it uses c-ares, which on Windows times out on about 1 request in 12.
+    Empty when a proxy owns DNS (no local addresses) or the host is an IPv6 literal.
+    """
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    if not ips or not host or ":" in host:
+        return []
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    return [f"{host}:{port}:" + ",".join(f"[{ip}]" if ":" in ip else ip for ip in ips)]
+
+
 async def _fetch_curl_cffi(
     url: str, proxy: str | None, user_agent: str
 ) -> _FetchResult | None:
@@ -385,6 +400,7 @@ async def _fetch_curl_cffi(
     final verdict and must not be retried by another tier.
     """
     try:
+        from curl_cffi import CurlOpt  # noqa: I001  # pyright: ignore[reportMissingImports,reportMissingTypeStubs,reportUnknownVariableType]
         from curl_cffi.requests import AsyncSession  # noqa: I001  # pyright: ignore[reportMissingImports,reportMissingTypeStubs,reportUnknownVariableType]
     except ImportError:
         logger.debug("curl_cffi not installed – install with: pip install curl_cffi")
@@ -400,9 +416,12 @@ async def _fetch_curl_cffi(
             current_url = url
             for _ in range(MAX_REDIRECTS + 1):
                 hop_proxy = routes.proxy_for(current_url)
-                is_valid, error_msg, _ips = _resolve_url_safe(current_url, trust_remote_dns=hop_proxy is not None)
+                is_valid, error_msg, ips = _resolve_url_safe(current_url, trust_remote_dns=hop_proxy is not None)
                 if not is_valid:
                     raise RedirectBlockedError(f"Redirect blocked: {error_msg}")
+                # Session-level on purpose: curl_cffi applies it per request and cookies survive the hops.
+                pinned = [] if hop_proxy else _pinned_dns(current_url, ips)
+                session.curl_options = {CurlOpt.RESOLVE: pinned} if pinned else {}
                 r: Any = await session.get(  # pyright: ignore[reportUnknownVariableType,reportUnknownMemberType]
                     current_url,
                     impersonate="chrome",
