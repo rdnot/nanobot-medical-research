@@ -16,6 +16,9 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import type { PromptHistoryNavigation } from "@/hooks/usePromptHistory";
 import { isAnswerClosed, leadingDisplayNoopCount, projectActivityTimeline, type TurnUnit } from "@/lib/activity-timeline";
 import { formatMessageHoverTime } from "@/lib/format-time";
+import { useWorkspaceCommand } from "@/hooks/useWorkspaceCommand";
+import { useToastAttempt } from "@/hooks/useToastAttempt";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import type { CliAppInfo, McpPresetInfo, RetryStatus, SlashCommand, UIMessage } from "@/lib/types";
 
@@ -85,13 +88,10 @@ function ThreadPromptInset() {
         return bounds.bottom > top && bounds.width > 0 && bounds.left < right && left < bounds.right;
       };
       const controls = capsules();
-      const title = controls.find((control) => control.classList.contains("session-crumb-detail"));
       const overlay = bar.getBoundingClientRect().bottom > top;
-      const titleOverlap = overlay && !!title && overlaps(title);
       const obstructed = overlay && (
-        getComputedStyle(bar).pointerEvents !== "none" || controls.some((control) => control !== title && overlaps(control))
+        getComputedStyle(bar).pointerEvents !== "none" || controls.some(overlaps)
       );
-      viewport.toggleAttribute("data-topbar-title-overlap", titleOverlap);
       viewport.toggleAttribute("data-topbar-overlap", obstructed);
     };
     update();
@@ -103,7 +103,6 @@ function ThreadPromptInset() {
     }
     return () => {
       observer.disconnect();
-      viewport.removeAttribute("data-topbar-title-overlap");
       viewport.removeAttribute("data-topbar-overlap");
     };
   }, []);
@@ -272,6 +271,14 @@ const ThreadList = memo(function ThreadList({
   useLayoutEffect(() => actions.sync(openContextBlockKey), [actions, openContextBlockKey]);
   const editing = useMessageEditing(editScope);
   const selected = editing?.message;
+  const { lastUser, lastReply } = messageBlocks;
+  const beginCopy = useToastAttempt(lastReply?.id);
+  useWorkspaceCommand("copy", !isStreaming && lastReply?.content.trim() ? async () => {
+    const attempt = beginCopy();
+    const ok = await copyTextToClipboard(lastReply.content);
+    attempt.show?.({ message: t(ok ? "message.copiedReply" : "fileActions.failed"), tone: ok ? "success" : "error" });
+  } : undefined);
+  useWorkspaceCommand("edit", lastUser && editing?.begin && !editing.reason?.(lastUser) ? () => editing.begin?.(lastUser) : undefined);
   const focusReturn = useRef<{ row: HTMLElement; scope: string } | null>(null);
   useLayoutEffect(() => {
     const list = messageListRef.current;
@@ -889,6 +896,8 @@ function classifyMessageBlocks(units: DisplayUnit[], isStreaming: boolean, activ
   });
   const currentTurnStartIndex = firstMatching < 0 ? latest : firstMatching;
   let lastCompactionIndex: number | undefined;
+  let lastUser: UIMessage | undefined;
+  let lastReply: UIMessage | undefined;
   let groupStart = 0;
   let groupActive = false;
   let groupTurnId: string | undefined;
@@ -908,6 +917,9 @@ function classifyMessageBlocks(units: DisplayUnit[], isStreaming: boolean, activ
     if (unit.type === "message" && unit.message.kind === "compaction") {
       if (lastCompactionIndex !== undefined) result.suppressedUnitIndices.add(lastCompactionIndex);
       lastCompactionIndex = index;
+    } else if (unit.type === "message") {
+      if (unit.message.role === "user") lastUser = unit.message;
+      if (unit.message.role === "assistant") lastReply = unit.message;
     }
     if (!isStreaming) continue;
     if (unit.type === "message" && unit.message.role === "user") {
@@ -927,7 +939,7 @@ function classifyMessageBlocks(units: DisplayUnit[], isStreaming: boolean, activ
     groupActive ||= activeTurnId && turnId ? turnId === activeTurnId : index > currentTurnStartIndex;
   }
   flushGroup(units.length);
-  return result;
+  return { ...result, lastUser, lastReply };
 }
 
 function displayUnitTurnId(unit: DisplayUnit): string | undefined {

@@ -139,14 +139,21 @@ test("desktop overview topics handle menus, keyboard nav, hover/archive actions,
       await page.getByTestId("topbar-overview-button").press("ArrowDown");
       await expect(first).toBeFocused();
       await page.keyboard.press("Tab");
+      const firstArchive = page.getByRole("button", { name: "Archive: Review the outline" });
+      await expect(firstArchive).toBeFocused();
       const firstActions = page.getByRole("button", { name: "Topic actions for Review the outline" });
+      let steps = 1;
+      while (steps < 5 && !(await firstActions.evaluate(node => node === document.activeElement))) {
+        await page.keyboard.press("Tab");
+        steps++;
+      }
       await expect(firstActions).toBeFocused();
       await page.keyboard.press("Enter");
       await expect(page.getByRole("menuitem", { name: "Archive", exact: true })).toBeVisible();
       await expect(menu).toHaveCSS("opacity", "1");
       await page.keyboard.press("Escape");
       await expect(firstActions).toBeFocused();
-      await page.keyboard.press("Shift+Tab");
+      for (let i = 0; i < steps; i++) await page.keyboard.press("Shift+Tab");
       await expect(first).toBeFocused();
 
       // Topics grows and shrinks without stretching its rows
@@ -156,11 +163,16 @@ test("desktop overview topics handle menus, keyboard nav, hover/archive actions,
       await page.getByRole("button", { name: "Review the outline", exact: true }).click();
       await expect(page).toHaveURL(/sample-0$/);
       const topicUrl = page.url();
-      await page.getByTestId("topbar-done-button").click();
+      const topBarMore = page.getByTestId("topbar-global-menu");
+      const archiveSession = menu.getByRole("menuitem", { name: "Archive session", exact: true });
+      await topBarMore.click();
+      await archiveSession.click();
       await expect(page).toHaveURL(/#\/overview$/);
       await page.getByRole("button", { name: "Undo", exact: true }).click();
       await expect(page).toHaveURL(topicUrl);
-      await expect(page.getByTestId("topbar-done-button")).toBeVisible();
+      await topBarMore.click();
+      await expect(archiveSession).toBeVisible();
+      await page.keyboard.press("Escape");
 
       // Full row height opens or selects the topic
       await page.getByTestId("topbar-overview-button").click();
@@ -293,6 +305,11 @@ test("desktop overview topics handle menus, keyboard nav, hover/archive actions,
           return result;
         });
         await page.keyboard.press("e");
+        await expect(row(1)).toHaveCount(1);
+        await expect(row(1)).toBeFocused();
+        const archiveButton = page.getByRole("button", { name: "Archive: Check the illustrations" });
+        await archiveButton.focus();
+        await page.keyboard.press("Enter");
         await expect(row(1)).toHaveCount(0);
         await expect.poll(() => sample.evaluate(result => result.moving)).toEqual(reduced ? [] : ["websocket:sample-2", "websocket:sample-3"]);
         await sample.dispose();

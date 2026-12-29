@@ -27,7 +27,7 @@ import { NotificationSettings } from "./notifications/NotificationSettings";
 import { standaloneSectionTitle } from "./SettingsSidebar";
 import { GatewaySettingsSidebar } from "./GatewaySettingsSidebar";
 import { buildSettingsSearchItems, type SettingsSearchDestination } from "./settings-search-index";
-import { revealSettingsSearchTarget } from "./settings-search-reveal";
+import { clearSettingsSearchHighlight, revealSettingsSearchTarget } from "./settings-search-reveal";
 import { NanobotFeatureInstallDialog, SettingsGroup, SettingsRow, SettingsSectionTitle, RestartRequiredNotice } from "./shared/SettingsControls";
 import { AppsCatalogPage } from "./system/AppsSettings";
 import { AutomationEditDialog, AutomationsSettings } from "./system/AutomationsSettings";
@@ -79,7 +79,7 @@ function useSettingsNavigation({ controller, registerExitGuard, onBackToChat }: 
   latest.current = controller;
   const navigate = useCallback((leave: () => void, scope?: SettingsSectionKey, promptRestart = false) => {
     latest.current.edits.complete(failed => {
-      if (failed || (promptRestart && latest.current.runtimeConfigState.hasManualDrafts())) {
+      if (failed || (promptRestart && latest.current.runtimeConfigState.hasManualDrafts(scope))) {
         setPending({ leave, failed, scope });
       } else leave();
     }, scope);
@@ -97,7 +97,7 @@ function useSettingsNavigation({ controller, registerExitGuard, onBackToChat }: 
     navigate(() => {
       selectSection(section);
       onSelected?.();
-    }, sectionGroup(activeSection));
+    }, sectionGroup(activeSection), true);
   }, [activeSection, navigate, selectSection]);
 
   function cancel() {
@@ -113,14 +113,14 @@ function useSettingsNavigation({ controller, registerExitGuard, onBackToChat }: 
 
   function discard() {
     if (pending?.failed) edits.discard(pending.scope);
-    if (!pending?.scope) runtimeConfigState.discardManual();
+    runtimeConfigState.discardManual(pending?.scope);
     setPending(null);
     pending?.leave();
   }
 
   async function save() {
     setSaving(true);
-    const { ok, failedSection } = await runtimeConfigState.saveManual();
+    const { ok, failedSection } = await runtimeConfigState.saveManual(pending?.scope);
     setSaving(false);
     setPending(null);
     if (ok) pending?.leave();
@@ -135,7 +135,8 @@ function useSettingsNavigation({ controller, registerExitGuard, onBackToChat }: 
 }
 
 function useSettingsSearch({ settings, runtimeConfigState, t }: SettingsController,
-  select: ReturnType<typeof useSettingsNavigation>["select"], showSidebar: boolean, sandboxSupported: boolean) {
+  select: ReturnType<typeof useSettingsNavigation>["select"], showSidebar: boolean,
+  sandboxSupported: boolean, profileImportSupported: boolean) {
   const scrollportRef = useRef<HTMLDivElement | null>(null);
   const [englishReady, setEnglishReady] = useState(0);
   const [reveal, setReveal] = useState<(SettingsSearchDestination & { nonce: number }) | null>(null);
@@ -144,12 +145,13 @@ function useSettingsSearch({ settings, runtimeConfigState, t }: SettingsControll
   const hasEnglish = i18n.hasResourceBundle("en", "common");
   const runtimeValue = runtimeConfigState.value;
   const searchItems = useMemo(() => showSidebar ? buildSettingsSearchItems({
-    t, settings, runtimeValue, sandboxSupported,
+    t, settings, runtimeValue, sandboxSupported, profileImportSupported,
     englishT: locale !== "en" && hasEnglish ? i18n.getFixedT("en", "common") : null,
-  }) : undefined, [locale, runtimeValue, hasEnglish, sandboxSupported, englishReady, settings, showSidebar, t]);
+  }) : undefined, [locale, runtimeValue, hasEnglish, sandboxSupported, profileImportSupported, englishReady, settings, showSidebar, t]);
   const onSelectSearchDestination = useCallback((destination: SettingsSearchDestination) => {
     select(destination.section, () => setReveal({ ...destination, nonce: ++nonce.current }));
   }, [select]);
+  useEffect(() => clearSettingsSearchHighlight, []);
   useEffect(() => {
     if (!reveal) return;
     if (!reveal.targetId) {
@@ -227,9 +229,10 @@ export function SettingsPage(props: SettingsPageProps) {
   const { update, updateApps, automationPendingEdit, nanobotFeatureConfirm } = systemState;
   const { client, webuiCapabilities } = useClient();
   const sandboxSupported = webuiCapabilities.includes("webui.sandbox-settings.v1");
+  const profileImportSupported = isManagedDesktopWindow() && webuiCapabilities.includes("webui.profile-import.v1");
   const navigation = useSettingsNavigation(props);
   const { select, requestExit, backToChat, pending, saving } = navigation;
-  const { scrollportRef, reveal, sidebar } = useSettingsSearch(controller, select, showSidebar, sandboxSupported);
+  const { scrollportRef, reveal, sidebar } = useSettingsSearch(controller, select, showSidebar, sandboxSupported, profileImportSupported);
   const catalog = useCatalogSearch(controller);
   const deletion = useAutomationDeletion();
   const [dialogLayoutAnchor, setDialogLayoutAnchor] = useState<HTMLDivElement | null>(null);
@@ -244,7 +247,6 @@ export function SettingsPage(props: SettingsPageProps) {
     trigger: HTMLButtonElement | null;
     onAdded?: (provider: string) => void;
   } | null>(null);
-  const showBrandLogos = preferences.localPrefs.brandLogos;
   const nativeHost = (settings?.surface ?? settings?.runtime_surface) === "native";
   const isRestarting = props.isRestarting || controller.hostEngineApplying;
   const restart = { onRestart: restartViaSettingsSurface, isRestarting };
@@ -304,7 +306,6 @@ export function SettingsPage(props: SettingsPageProps) {
             loading={systemState.nanobotFeaturesLoading}
             actionKey={systemState.nanobotFeatureAction}
             chatAppsDocsUrl={settings?.docs?.chat_apps_url}
-            showBrandLogos={showBrandLogos}
             error={systemState.nanobotFeaturesError}
             restartReasons={restartReasons}
             onAction={systemActions.handleNanobotFeatureAction}
@@ -319,6 +320,7 @@ export function SettingsPage(props: SettingsPageProps) {
             {...catalog.apps}
             {...restart}
             onConfigureProxy={configureProxy}
+            mcpFilterSignal={reveal?.section === "apps" && reveal.targetId === "apps:mcp" ? reveal.nonce : undefined}
             setupName={mcpSetupName}
             onSetupOpened={() => setMcpSetupName(null)}
             cliApps={systemState.cliApps}
@@ -330,7 +332,6 @@ export function SettingsPage(props: SettingsPageProps) {
             mcpFieldValues={systemState.mcpFieldValues}
             customMcpForm={systemState.customMcpForm}
             mcpConfigImport={systemState.mcpConfigImport}
-            showBrandLogos={showBrandLogos}
             requiresRestartPending={!showSidebar && restartReasons.includes("mcp")}
             onQueryChange={systemState.setAppsQuery}
             onCliAction={systemActions.handleCliAppAction}
@@ -410,7 +411,6 @@ export function SettingsPage(props: SettingsPageProps) {
         return (
           <OverviewSettings
             settings={settings}
-            showBrandLogos={showBrandLogos}
             onSelectSection={select}
             usageCard={<TokenUsageOverview {...usage} onOpenUsagePage={() => select("usage")} />}
           />
@@ -431,7 +431,6 @@ export function SettingsPage(props: SettingsPageProps) {
               error={error}
               settings={settings}
               dirty={controller.modelDirty}
-              showBrandLogos={showBrandLogos}
               onAddProvider={(trigger, onAdded) => {
                 providerSetupOrigin.current = { trigger, onAdded };
                 setProviderPanel({ kind: "add" });
@@ -468,7 +467,6 @@ export function SettingsPage(props: SettingsPageProps) {
               nanobotFeatures={systemState.nanobotFeatures}
               featureAction={systemState.nanobotFeatureAction}
               capabilityError={systemState.nanobotFeaturesError}
-              showBrandLogos={showBrandLogos}
               remoteBrowserAccess={remoteBrowserAccess}
             />}
           </div>
@@ -483,7 +481,7 @@ export function SettingsPage(props: SettingsPageProps) {
           onClose: () => { void editor.editCompletion.commit(); },
         });
         const embedded = (id: keyof typeof featureErrors) => ({
-          ...restart, settings, showBrandLogos, embedded: true,
+          ...restart, settings, embedded: true,
           advancedOpenSignal: reveal?.featureDialog === id && reveal.openAdvanced ? reveal.nonce : undefined,
           requiresRestartPending: sectionPending(id),
         });
@@ -561,7 +559,7 @@ export function SettingsPage(props: SettingsPageProps) {
       case "runtime":
         return (
           <div className="settings-stack">
-            {isManagedDesktopWindow() && webuiCapabilities.includes("webui.profile-import.v1") && (
+            {profileImportSupported && (
               <section aria-label={t("profileImport.section")}>
                 <SettingsSectionTitle>{t("profileImport.section")}</SettingsSectionTitle>
                 <ProfileImport onModelsImported={retryLoadSettings} />
@@ -684,7 +682,7 @@ export function SettingsPage(props: SettingsPageProps) {
           activeSection={activeSection}
           onSelectSection={select}
           onBackToChat={backToChat}
-          onLogout={onLogout ? () => requestExit(onLogout) : undefined}
+          onLogout={onLogout ? () => requestExit(() => { deletion.flush(); onLogout(); }) : undefined}
           hostChromeInset={hostChromeInset}
           onRestart={settings ? restartViaSettingsSurface : undefined}
           isRestarting={isRestarting}

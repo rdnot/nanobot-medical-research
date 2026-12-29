@@ -1,4 +1,4 @@
-import { scenario, connectSpy, archiveSessionsSpy, createChatSpy, requestMutationSpy, discardTemporaryChatSpy, sendMessageSpy, setWorkspaceScopeSpy, errorHandlers, statusHandlers, sessionUpdateHandlers, getTopBar, getDrawerButton, findDrawerButton, mockFetchRoutes, resetAppScenario, archiveComposer, deleteChatSpy, clickDeleteAction, queryDrawerButton } from "./app-layout-fixture";
+import { scenario, connectSpy, archiveSessionsSpy, createChatSpy, requestMutationSpy, discardTemporaryChatSpy, sendMessageSpy, setWorkspaceScopeSpy, errorHandlers, statusHandlers, sessionUpdateHandlers, getTopBar, openTopBarGlobalMenu, getDrawerButton, findDrawerButton, mockFetchRoutes, resetAppScenario, deleteChatSpy, clickDeleteAction, queryDrawerButton, clickTopBarMenuItem, baseSettingsPayload } from "./app-layout-fixture";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { PointerEventsCheckLevel } from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -294,6 +294,136 @@ describe("App layout", () => {
     }
   }, 25_000);
 
+  it("preserves unsent drafts across temporary toggles, keeps temporary mode across Settings and Overview, and retains background temporary chats across disconnects", async () => {
+    scenario.mockSessions = [{
+      key: "websocket:existing-chat",
+      channel: "websocket",
+      chatId: "existing-chat",
+      createdAt: "2026-08-06T10:00:00Z",
+      updatedAt: "2026-08-06T10:00:00Z",
+      preview: "Existing topic",
+    }];
+    mockFetchRoutes({
+      "/api/settings": baseSettingsPayload(),
+    });
+    window.history.replaceState(null, "", "/#/new");
+    render(<App />);
+
+    await waitFor(() => expect(connectSpy).toHaveBeenCalled());
+    act(() => statusHandlers.forEach((handler) => handler("open")));
+    const topBar = getTopBar();
+
+    // 1. Toggle temporary chat on #/new without losing unsent text or attachment.
+    const input = () => screen.getByLabelText("Message input");
+    fireEvent.change(input(), { target: { value: "unsent draft across toggle" } });
+    fireEvent.change(input().closest("form")!.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["notes"], "notes.txt", { type: "text/plain" })] },
+    });
+    await screen.findByRole("button", { name: "notes.txt" });
+
+    const tempToggle = () => screen.getByRole("button", { name: "Temporary chat" });
+    fireEvent.click(tempToggle());
+    expect(tempToggle()).toHaveAttribute("aria-pressed", "true");
+    expect(input()).toHaveValue("unsent draft across toggle");
+    expect(await screen.findByRole("button", { name: "notes.txt" })).toBeVisible();
+    expect(localStorage.getItem("nanobot.composer-draft.v1.new:chat")).toBeNull();
+
+    // 2. Round-trip through Settings and Overview while preserving temporary mode and draft.
+    await clickTopBarMenuItem(/^Settings/, topBar);
+    await screen.findByRole("navigation", { name: "Settings sections" });
+    expect(window.location.hash).toBe("#/settings");
+    fireEvent.click(screen.getByTestId("topbar-back-to-chat"));
+    await waitFor(() => expect(window.location.hash).toBe("#/new"));
+    expect(tempToggle()).toHaveAttribute("aria-pressed", "true");
+    expect(input()).toHaveValue("unsent draft across toggle");
+    expect(await screen.findByRole("button", { name: "notes.txt" })).toBeVisible();
+
+    fireEvent.click(within(topBar).getByTestId("topbar-overview-button"));
+    await waitFor(() => expect(window.location.hash).toBe("#/overview"));
+    expect(await screen.findByTestId("mission-control-view")).toBeInTheDocument();
+    expect(tempToggle()).toHaveAttribute("aria-pressed", "true");
+    expect(input()).toHaveValue("unsent draft across toggle");
+
+    // Return to #/new (e.g. via browser back) with temporary mode still enabled.
+    act(() => {
+      window.history.replaceState(null, "", "/#/new");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await waitFor(() => expect(window.location.hash).toBe("#/new"));
+    expect(tempToggle()).toHaveAttribute("aria-pressed", "true");
+    expect(input()).toHaveValue("unsent draft across toggle");
+
+    // Explicitly opening a persisted topic exits temporary mode.
+    fireEvent.click(within(topBar).getByTestId("topbar-overview-button"));
+    fireEvent.click(getDrawerButton(await screen.findByTestId("mission-control-view"), "Existing topic"));
+    await waitFor(() => expect(window.location.hash).toBe("#/chat/websocket%3Aexisting-chat"));
+    fireEvent.click(within(topBar).getByTestId("topbar-new-chat-button"));
+    expect(tempToggle()).toHaveAttribute("aria-pressed", "false");
+
+    // 3. Background temporary chat survives transient disconnect as read-only for copying, and closing + Undo across disconnect stays read-only.
+    await resetAppScenario();
+    scenario.mockSessions = [{
+      key: "websocket:existing-chat",
+      channel: "websocket",
+      chatId: "existing-chat",
+      createdAt: "2026-08-06T10:00:00Z",
+      updatedAt: "2026-08-06T10:00:00Z",
+      preview: "Existing topic",
+    }];
+    scenario.mockClientStatus = "open";
+    window.history.replaceState(null, "", "/#/new");
+    render(<App />);
+
+    await waitFor(() => expect(connectSpy).toHaveBeenCalled());
+    act(() => statusHandlers.forEach((handler) => handler("open")));
+    const reconnectTopBar = getTopBar();
+    fireEvent.click(tempToggle());
+    fireEvent.change(input(), { target: { value: "background private message" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(window.location.hash).toMatch(/^#\/temporary\/[0-9a-f-]+$/));
+    const tempHash = window.location.hash;
+
+    fireEvent.click(getDrawerButton(await openOverview(), "Existing topic"));
+    await waitFor(() => expect(window.location.hash).toBe("#/chat/websocket%3Aexisting-chat"));
+
+    act(() => {
+      scenario.mockClientStatus = "reconnecting";
+      statusHandlers.forEach((handler) => handler("reconnecting"));
+    });
+    act(() => {
+      scenario.mockClientStatus = "open";
+      statusHandlers.forEach((handler) => handler("open"));
+    });
+    expect(await screen.findByText(
+      "Connection interrupted. Temporary chat kept read-only so you can copy content.",
+    )).toBeVisible();
+
+    fireEvent.click(getDrawerButton(await openOverview(), "background private message"));
+    await waitFor(() => expect(window.location.hash).toBe(tempHash));
+    expect(within(screen.getByTestId("thread-message-region")).getByText("background private message")).toBeVisible();
+    expect(input()).toBeDisabled();
+
+    // Closing a live temporary chat and disconnecting during its Undo window restores it read-only on Undo.
+    fireEvent.click(within(reconnectTopBar).getByTestId("topbar-new-chat-button"));
+    fireEvent.click(tempToggle());
+    fireEvent.change(input(), { target: { value: "closing during disconnect" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(window.location.hash).toMatch(/^#\/temporary\/[0-9a-f-]+$/));
+    const secondTempHash = window.location.hash;
+
+    fireEvent.click(within(reconnectTopBar).getByRole("button", {
+      name: "Close temporary chat: closing during disconnect",
+    }));
+    expect(screen.getByRole("button", { name: "Undo" })).toBeVisible();
+    act(() => {
+      scenario.mockClientStatus = "reconnecting";
+      statusHandlers.forEach((handler) => handler("reconnecting"));
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(window.location.hash).toBe(secondTempHash));
+    expect(input()).toBeDisabled();
+  }, 25_000);
+
   async function startProjectTopic(entry: "project menu" | "chat toolbar" = "project menu") {
     const projectScope = {
       project_path: "/tmp/selected-project",
@@ -335,7 +465,7 @@ describe("App layout", () => {
     return projectScope;
   }
 
-  it("manages project topic creation, unsent draft dismissal, permission preview, and scope rejection", async () => {
+  it("manages project topic creation, unsent draft archive guard, permission preview, and scope rejection", async () => {
     for (const entry of ["project menu", "chat toolbar"] as const) {
       await resetAppScenario();
       const projectScope = await startProjectTopic(entry);
@@ -343,37 +473,29 @@ describe("App layout", () => {
       await waitFor(() => expect(createChatSpy).toHaveBeenCalledWith(projectScope));
     }
 
-    for (const outcome of ["Undo", "newer draft", "expiry"] as const) {
+    for (const entry of ["project menu", "chat toolbar"] as const) {
       await resetAppScenario();
-      const projectScope = await startProjectTopic();
+      await startProjectTopic(entry);
       const input = () => screen.getByRole("textbox", { name: /^Message / });
       const file = { name: "notes.txt" };
       fireEvent.change(input().closest("form")!.querySelector('input[type="file"]')!, {
         target: { files: [new File(["notes"], file.name, { type: "text/plain" })] },
       });
       await screen.findByRole("button", file);
-      await archiveComposer(outcome === "expiry");
-      expect(screen.queryByTestId("topbar-new-chat-button")).not.toBeInTheDocument();
-      expect(input()).toHaveValue("");
-      expect(screen.queryByRole("button", file)).not.toBeInTheDocument();
+      expect(window.location.hash).toBe("#/new");
+      const topBar = getTopBar();
+      expect(within(topBar).queryByTestId("topbar-done-button")).not.toBeInTheDocument();
+      expect(within(topBar).queryByRole("button", { name: "Archive session" })).not.toBeInTheDocument();
+      const menu = await openTopBarGlobalMenu(topBar);
+      expect(within(menu).queryByRole("menuitem", { name: "Archive session" })).not.toBeInTheDocument();
+      fireEvent.keyDown(menu, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+      expect(screen.queryByText("Topic archived")).not.toBeInTheDocument();
       expect(archiveSessionsSpy).not.toHaveBeenCalled();
-      if (outcome === "expiry") {
-        expect(createChatSpy).not.toHaveBeenCalled();
-        continue;
-      }
-      if (outcome === "newer draft") fireEvent.change(input(), { target: { value: "Newer topic" } });
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-      if (outcome === "newer draft") {
-        await screen.findByText("Topic unarchived");
-        expect(createChatSpy).toHaveBeenCalledWith(projectScope);
-        expect(input()).toHaveValue("Newer topic");
-        fireEvent.click(await findDrawerButton(await openOverview(), "New topic"));
-      } else {
-        expect(createChatSpy).not.toHaveBeenCalled();
-        expect(screen.getByRole("button", { name: "Switch directory" })).toHaveTextContent("selected-project");
-      }
+      expect(createChatSpy).not.toHaveBeenCalled();
       expect(input()).toHaveValue("project topic");
-      expect(await screen.findByRole("button", file)).toBeVisible();
+      expect(screen.getByRole("button", file)).toBeVisible();
+      expect(screen.getByRole("button", { name: "Switch directory" })).toHaveTextContent("selected-project");
     }
 
     await resetAppScenario();

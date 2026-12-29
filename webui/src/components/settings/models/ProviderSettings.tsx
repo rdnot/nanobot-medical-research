@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, Clipboard, ExternalLink, Plus } from "@/icons";
+import { ChevronLeft, Clipboard, ExternalLink, Plus, Trash2 } from "@/icons";
 import { ProviderIcon } from "@/components/settings/shared/ProviderIcon";
 import { CapabilityInstallNotice } from "@/components/settings/shared/SettingsControls";
 import { SettingsSaveButton } from "@/components/settings/shared/SettingsSaveButton";
+import { useUnsavedDialogGuard } from "@/components/settings/shared/useUnsavedDialogGuard";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -11,6 +12,7 @@ import {
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FloatingPortalContext } from "@/components/ui/floating-portal";
+import { HoverHint } from "@/components/ui/hover-hint";
 import { Input } from "@/components/ui/input";
 import { LoadingRing } from "@/components/ui/loading-ring";
 import { AnimatedPresencePanel, BlurMorph, MorphCopyIcon, SlideSwap } from "@/components/ui/motion-primitives";
@@ -71,8 +73,16 @@ export function ProviderOAuthLoginDialog(props: {
   const help = device ? "settings.oauth.deviceCodeHelp" : callback
     ? remote ? "settings.oauth.remoteCallbackHelp" : "settings.oauth.localCallbackHelp"
     : remote ? "settings.oauth.remoteCodeHelp" : "settings.oauth.localCodeHelp";
-  return <Dialog open={Boolean(flow)} onOpenChange={(open) => { if (!open) props.onClose(); }}>
-    <DialogContent className="w-[min(calc(100vw-2rem),28rem)]">
+  const oauthGuard = useUnsavedDialogGuard({
+    dirty: Boolean(flow && !device && authorizationResponse.trim()),
+    busy: completing,
+    onDiscard: props.onClose,
+  });
+  return <>
+  <Dialog open={Boolean(flow)} onOpenChange={(open) => { if (!open) oauthGuard.requestDismiss(); }}>
+    <DialogContent className="w-[min(calc(100vw-2rem),28rem)]"
+      onEscapeKeyDown={(event) => { oauthGuard.guardEvent(event); }}
+      onPointerDownOutside={(event) => { oauthGuard.guardEvent(event); }}>
       <form className="space-y-4" onSubmit={(event) => {
         event.preventDefault();
         if (completing || device || !flow) return;
@@ -126,7 +136,9 @@ export function ProviderOAuthLoginDialog(props: {
         </DialogFooter>
       </form>
     </DialogContent>
-  </Dialog>;
+  </Dialog>
+  {oauthGuard.confirmation}
+  </>;
 }
 
 export type ProviderSettingsEntry = { kind: "manage" | "add" } | { kind: "edit"; provider: string };
@@ -146,13 +158,13 @@ interface ProvidersSettingsProps {
   visibleProviderKeys: Record<string, boolean>;
   editingProviderKeys: Record<string, boolean>;
   providerSaving: string | null;
-  showBrandLogos: boolean;
   remoteBrowserAccess: boolean;
   onResetProviderDraft: (provider: string) => void;
   onToggleProviderKey: (provider: string) => void;
   onToggleProviderKeyEditing: (provider: string) => void;
   onChangeProviderForm: (provider: string, value: Partial<ProviderForm>) => void;
   onSaveProvider: (provider: string) => Promise<boolean>;
+  onDeleteProvider: (provider: string) => void;
   onCreateCustomProvider: (draft: CustomProviderDraft) => Promise<SettingsPayload | null>;
   onTestProvider?: (params: ProviderConnectionTestRequest) => Promise<ProviderConnectionTestPayload | null>;
   providerOperation?: ProviderOperation | null;
@@ -195,13 +207,15 @@ function useConnectionTest({ providerSaving, onTestProvider }: ProvidersSettings
 
 function ProvidersSettingsContent(props: ProvidersSettingsProps) {
   const { t } = useTranslation();
-  const { settings, entry, providerSaving, onProviderAdded, onResetProviderDraft, onClose, showBrandLogos } = props;
+  const { settings, entry, providerSaving, onProviderAdded, onResetProviderDraft, onClose } = props;
   const showToast = useToast();
   useLayoutEffect(() => {
     if (showToast) return registerProviderModalToast(showToast);
   }, [showToast]);
-  const [signOut, confirmSignOut] = useState<ProviderRow | null>(null);
-  const signOutValues = { provider: signOut?.label ?? "" };
+  const [removing, confirmRemoval] = useState<ProviderRow | null>(null);
+  const signOut = removing?.auth_type === "oauth";
+  const values = { provider: removing?.label ?? "" };
+  const removeLabel = t("settings.providers.remove");
   const [{ view, direction }, navigate] = useState<{ view: View; direction: number }>(() => ({
     view: entry.kind === "edit" ? { kind: "provider", name: entry.provider, adding: false }
       : { kind: entry.kind === "manage" ? "list" : "picker" },
@@ -246,6 +260,26 @@ function ProvidersSettingsContent(props: ProvidersSettingsProps) {
     else onClose();
   }
   const goBack = () => leave(previous);
+  const providerDirty = (() => {
+    if (provider) {
+      const saved = providerFormFromRow(provider);
+      const form = props.providerForms[provider.name] ?? saved;
+      const changes = providerEdits(saved, form);
+      return provider.auth_type === "oauth"
+        ? changes.useProxy !== undefined || form.extraBody.trim() !== saved.extraBody.trim()
+        : Object.keys(changes).length > 0;
+    }
+    if (creating) {
+      const empty = emptyCustomProviderDraft();
+      return custom.name !== empty.name || Object.keys(providerEdits(empty, custom)).length > 0;
+    }
+    return false;
+  })();
+  const dismissGuard = useUnsavedDialogGuard({
+    dirty: providerDirty,
+    busy: Boolean(providerSaving),
+    onDiscard: () => leave(),
+  });
   function editProvider(name: string, adding: boolean) {
     test.clear();
     lastProvider.current = name;
@@ -339,7 +373,7 @@ function ProvidersSettingsContent(props: ProvidersSettingsProps) {
       {support && props.capabilityError ? <p role="alert" className="text-[12px] text-destructive">{props.capabilityError}</p> : null}
       {oauth && provider ? (
         <OAuthActions provider={provider} busy={saving} dirty={oauthDirty} operation={operation}
-          remote={props.remoteBrowserAccess} signIn={() => props.onProviderOAuthLogin(name)} signOut={() => confirmSignOut(provider)} />
+          remote={props.remoteBrowserAccess} signIn={() => props.onProviderOAuthLogin(name)} signOut={() => confirmRemoval(provider)} />
       ) : <>
         {provider && <ProviderEndpoints provider={provider} variants={variants} apiBase={base} saving={saving}
           changeVariant={changeVariant} onSelect={changeEndpoint} />}
@@ -392,29 +426,41 @@ function ProvidersSettingsContent(props: ProvidersSettingsProps) {
   return <>
     <ProviderSetupPanel view={view.kind} direction={direction} title={title} busy={Boolean(providerSaving)}
       viewKey={view.kind === "provider" ? `provider:${choice?.name ?? view.name}` : view.kind}
-      onClose={() => leave()} onCloseAutoFocus={props.onCloseAutoFocus} onBack={previous ? goBack : undefined}>
+      onClose={() => dismissGuard.requestDismiss(() => leave())}
+      onEscapeDismiss={(event) => dismissGuard.guardEvent(event, previous ? goBack : () => leave())}
+      onPointerDownOutside={(event) => { dismissGuard.guardEvent(event, () => leave()); }}
+      onCloseAutoFocus={props.onCloseAutoFocus} onBack={previous ? goBack : undefined}>
       {view.kind === "list" ? (
         <div key="list" ref={listRef} onScroll={(event) => { scrollTop.current.list = event.currentTarget.scrollTop; }}
           className="min-h-0 overflow-y-auto overscroll-contain px-5 pb-5">
           <Scrollbar compact />
           <div className="space-y-1">
             {configured.map((row) => (
-              <button key={row.name} type="button" aria-label={row.label}
-                data-provider-return-focus={lastProvider.current === row.name ? "" : undefined}
-                onClick={() => editProvider(row.name, false)}
-                className="flex min-h-14 w-full rounded-xl px-3 items-center justify-between gap-4 py-2.5 text-left transition-colors settings-hover">
-                <span className="flex min-w-0 items-center gap-3">
-                  <ProviderIcon provider={row.name} showBrandLogos={showBrandLogos} />
-                  <span className="truncate text-[14px] font-medium leading-5 text-foreground">{row.label}</span>
-                </span>
-                <span className="shrink-0 px-2 py-1 text-[13px] text-muted-foreground">{t("settings.configure")}</span>
-              </button>
+              <div key={row.name} className="-mx-3 grid grid-cols-[minmax(0,1fr)_3rem] items-center rounded-xl transition-colors settings-hover">
+                <button type="button" aria-label={row.label} disabled={!!providerSaving}
+                  data-provider-return-focus={lastProvider.current === row.name ? "" : undefined}
+                  onClick={() => editProvider(row.name, false)}
+                  className="flex min-h-14 min-w-0 items-center gap-3 rounded-xl py-2.5 ps-3 pe-1 text-start leading-5">
+                  <ProviderIcon provider={row.name} />
+                  <span className="flex-1 truncate text-[14px] font-medium text-foreground">{row.label}</span>
+                  <span className="shrink-0 text-[13px] text-muted-foreground">{t("settings.configure")}</span>
+                </button>
+                {row.auth_type !== "oauth" && (
+                  <HoverHint content={removeLabel}>
+                    <Button type="button" variant="ghost" size="icon" disabled={!!providerSaving}
+                      aria-label={`${removeLabel} ${row.label}`} onClick={() => confirmRemoval(row)}
+                      className="mx-auto size-11 rounded-full text-muted-foreground hover:text-destructive sm:size-9">
+                      {providerSaving === row.name ? <LoadingRing className="size-4" /> : <Trash2 className="size-4" aria-hidden />}
+                    </Button>
+                  </HoverHint>
+                )}
+              </div>
             ))}
             {!configured.length && <p className="px-4 py-5 text-sm text-muted-foreground">{t("settings.byok.noConfiguredProviders")}</p>}
           </div>
           <div className="flex justify-end pt-4">
             <Button type="button" variant="outline" size="sm" className="h-11 gap-2 text-[13px] font-normal sm:h-9"
-              data-provider-add onClick={() => {
+              data-provider-add disabled={!!providerSaving} onClick={() => {
                 scrollTop.current.picker = 0;
                 lastChoice.current = undefined;
                 setQuery("");
@@ -426,7 +472,7 @@ function ProvidersSettingsContent(props: ProvidersSettingsProps) {
           </div>
         </div>
       ) : view.kind === "picker" ? (
-        <ProviderSearchList providers={choices} showBrandLogos={showBrandLogos}
+        <ProviderSearchList providers={choices}
           listRef={listRef} onScroll={(top) => { scrollTop.current.picker = top; }} selectedValue={lastChoice.current}
           query={query} onQueryChange={setQuery} onClose={goBack}
           onSelect={(name) => { lastChoice.current = name; editProvider(name, true); }}
@@ -443,23 +489,29 @@ function ProvidersSettingsContent(props: ProvidersSettingsProps) {
         </div>
       )}
     </ProviderSetupPanel>
-    <AlertDialog open={!!signOut} onOpenChange={(open) => { if (!open) confirmSignOut(null); }}>
+    <AlertDialog open={!!removing} onOpenChange={(open) => { if (!open) confirmRemoval(null); }}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{t("settings.oauth.signOutConfirmTitle", signOutValues)}</AlertDialogTitle>
-          <AlertDialogDescription>{t("settings.oauth.signOutConfirmDescription", signOutValues)}</AlertDialogDescription>
+          <AlertDialogTitle className="[overflow-wrap:anywhere]">
+            {t(signOut ? "settings.oauth.signOutConfirmTitle" : "settings.providers.removeConfirmTitle", values)}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {t(signOut ? "settings.oauth.signOutConfirmDescription" : "settings.providers.removeConfirmDescription", values)}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{t("settings.actions.cancel")}</AlertDialogCancel>
           <AlertDialogAction className={buttonVariants({ variant: "destructive" })} onClick={() => {
-            confirmSignOut(null);
-            if (signOut) props.onProviderOAuthLogout(signOut.name);
+            if (!removing) return;
+            if (signOut) props.onProviderOAuthLogout(removing.name);
+            else props.onDeleteProvider(removing.name);
           }}>
-            {t("settings.oauth.signOut", "Sign out")}
+            {signOut ? t("settings.oauth.signOut") : removeLabel}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+    {dismissGuard.confirmation}
   </>;
 }
 
@@ -501,11 +553,13 @@ function OAuthActions({ provider, busy, dirty, remote, operation, signIn, signOu
   </div>;
 }
 
-function ProviderSetupPanel({ view, viewKey, direction, onClose, onCloseAutoFocus, title, busy, onBack, children }: {
+function ProviderSetupPanel({ view, viewKey, direction, onClose, onEscapeDismiss, onPointerDownOutside, onCloseAutoFocus, title, busy, onBack, children }: {
   view: View["kind"];
   viewKey: string;
   direction: number;
   onClose: () => void;
+  onEscapeDismiss: (event: KeyboardEvent) => boolean;
+  onPointerDownOutside: (event: Event) => void;
   onCloseAutoFocus: (event: Event) => void;
   title: string;
   busy: boolean;
@@ -516,6 +570,7 @@ function ProviderSetupPanel({ view, viewKey, direction, onClose, onCloseAutoFocu
   const mobile = useMediaQuery("(max-width: 639px)");
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
+    if (busy) return;
     const scope = Array.from(container?.querySelectorAll<HTMLElement>("[data-provider-view]") ?? [])
       .find((element) => element.dataset.providerView === viewKey) ?? container;
     const target = view === "list"
@@ -525,7 +580,7 @@ function ProviderSetupPanel({ view, viewKey, direction, onClose, onCloseAutoFocu
         ? scope?.querySelector<HTMLInputElement>("input")
         : null;
     (target ?? container)?.focus({ preventScroll: true });
-  }, [view, viewKey, title, container, mobile]);
+  }, [view, viewKey, title, container, mobile, busy]);
   const content = <>
     <LocalToastViewport surface="catalog" />
     <div className="flex h-16 shrink-0 items-center gap-2 px-5 pe-14">
@@ -551,7 +606,9 @@ function ProviderSetupPanel({ view, viewKey, direction, onClose, onCloseAutoFocu
     "aria-describedby": undefined,
     onOpenAutoFocus: (event: Event) => event.preventDefault(),
     onCloseAutoFocus,
+    onPointerDownOutside,
     onEscapeKeyDown(event: KeyboardEvent) {
+      if (onEscapeDismiss(event)) return;
       if (!onBack) return;
       event.preventDefault();
       if (!busy) onBack();

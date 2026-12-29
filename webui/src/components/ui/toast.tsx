@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Info, Trash2, TriangleAlert, type IconComponent } from "@/icons";
-import { Children, createContext, isValidElement, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { Children, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { m } from "motion/react";
 import { useTranslation } from "react-i18next";
@@ -13,8 +13,9 @@ import { useThreadVisibility } from "@/hooks/useThreadVisibility";
 import { markKeyboardFocus } from "@/lib/focus-modality";
 import "./toast.css";
 
-const TOAST_NOTICE_MS = 3_000;
+export const TOAST_NOTICE_MS = 3_000;
 export const TOAST_ACTION_MS = 8_000;
+export const MAX_VISIBLE_TOASTS = 3;
 
 export type ToastController = {
   update: (next: ToastNotice) => void;
@@ -71,7 +72,9 @@ function toastTargets(doc: Document) {
   return [...doc.querySelectorAll<HTMLElement>(viewportSelector)]
     .filter(node => node.style.visibility !== "hidden" && !node.hasAttribute("hidden"))
     .sort((a, b) => priority(a) - priority(b))
-    .flatMap(node => [...node.querySelectorAll<HTMLElement>('button:not(:disabled), [href], [tabindex]:not([tabindex="-1"])')]);
+    // Start at the newest actionable notice, keeping controls within each card in reading order.
+    .flatMap(node => [...node.querySelectorAll<HTMLElement>("[data-toast-tone]")].reverse())
+    .flatMap(card => [...card.querySelectorAll<HTMLElement>('button:not(:disabled), [href], [tabindex]:not([tabindex="-1"])')]);
 }
 
 function hasActiveModalDialog(doc: Document): boolean {
@@ -219,8 +222,8 @@ export function ToastViewport({ children, surface = "global" }: { children: Reac
   return <ToastHostContext.Provider value={host}>
     <span ref={setAnchor} data-toast-anchor={surface} hidden aria-hidden="true" />
     {body && createPortal(
-      <div ref={setViewport} data-toast-viewport={surface} aria-live="polite" aria-keyshortcuts={active ? "F8" : undefined} onPointerDown={stopOutsideDismiss} onFocus={stopOutsideDismiss}
-        className="pointer-events-none fixed inset-x-3 z-[90] mx-auto flex max-w-[min(calc(100vw-1.5rem),36rem)] flex-col items-center gap-2"
+      <div ref={setViewport} data-toast-viewport={surface} aria-keyshortcuts={active ? "F8" : undefined} onPointerDown={stopOutsideDismiss} onFocus={stopOutsideDismiss}
+        className={`pointer-events-none fixed inset-x-3 ${local ? "z-[89]" : "z-[90]"} mx-auto flex max-w-[min(calc(100vw-1.5rem),36rem)] flex-col items-center gap-2`}
         style={unavailable ? { ...frame, visibility: "hidden" } : frame}>
         {children}
       </div>,
@@ -252,7 +255,8 @@ const actionClass = "h-auto min-h-7 max-w-full shrink-0 whitespace-normal rounde
 function ToastCard({ notice }: { notice: ToastEntry | PersistentNotice }) {
   const { collisionBoundary, unavailable, modalTrapped } = useContext(ToastHostContext);
   const { t } = useTranslation();
-  const { statusId, icon, iconClassName, message, detail, tone, details, action } = notice;
+  const generatedId = useId();
+  const { statusId = generatedId, icon, iconClassName, message, detail, tone, details, action } = notice;
   const entry = "finish" in notice ? notice : undefined;
   const step = entry?.step ?? 0;
   const persistent = !entry || tone === "error" || !!entry.persistent;
@@ -266,23 +270,60 @@ function ToastCard({ notice }: { notice: ToastEntry | PersistentNotice }) {
     if (!details || unavailable) setDetailsOpen(false);
   }, [details, unavailable]);
 
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const activeTouches = useRef(new Set<number>());
   const duration = action ? TOAST_ACTION_MS : TOAST_NOTICE_MS;
-  const pausable = !persistent && !!action;
-  const paused = persistent || unavailable || (!!action && modalTrapped) || hovered || focused;
+  const detailsShowing = Boolean(details) && detailsOpen;
+  const pausable = !persistent && interactive;
+  const paused = persistent || unavailable || (pausable && modalTrapped) || detailsShowing || hovered || focused || touched;
+  const capturesPointer = interactive || persistent;
   const remaining = useRef(duration);
   const resetInteraction = () => {
+    activeTouches.current.clear();
     setHovered(false);
     setFocused(false);
+    setTouched(false);
   };
+  const releaseTouch = useCallback((pointerId?: number) => {
+    if (pointerId === undefined) {
+      activeTouches.current.clear();
+    } else if (activeTouches.current.has(pointerId)) {
+      activeTouches.current.delete(pointerId);
+    } else if (pointerId === 0) {
+      activeTouches.current.clear();
+    } else {
+      return;
+    }
+    if (activeTouches.current.size === 0) setTouched(false);
+  }, []);
   useLayoutEffect(() => {
     resetInteraction();
     remaining.current = duration;
-  }, [step]);
+  }, [step, duration]);
   useLayoutEffect(() => {
     if (unavailable) resetInteraction();
   }, [unavailable]);
+  useEffect(() => {
+    if (!touched) return;
+    const ownerWindow = cardRef.current?.ownerDocument.defaultView ?? window;
+    const finishTouch = (event: PointerEvent) => {
+      if (event.pointerType === "touch" || activeTouches.current.has(event.pointerId ?? 0)) {
+        releaseTouch(event.pointerId ?? 0);
+      }
+    };
+    const clearTouch = () => releaseTouch();
+    ownerWindow.addEventListener("pointerup", finishTouch, true);
+    ownerWindow.addEventListener("pointercancel", finishTouch, true);
+    ownerWindow.addEventListener("blur", clearTouch);
+    return () => {
+      ownerWindow.removeEventListener("pointerup", finishTouch, true);
+      ownerWindow.removeEventListener("pointercancel", finishTouch, true);
+      ownerWindow.removeEventListener("blur", clearTouch);
+    };
+  }, [releaseTouch, touched]);
   useLayoutEffect(() => {
     if (paused || !entry) return;
     const start = performance.now();
@@ -301,7 +342,7 @@ function ToastCard({ notice }: { notice: ToastEntry | PersistentNotice }) {
       : action?.tone === "destructive" ? "font-medium leading-5 text-destructive hover:bg-destructive/10 hover:text-destructive"
         : "font-medium leading-5 text-content-link hover:text-content-link-hover";
     return (
-      <Button key={`${reason}-${step}`} type="button" variant="ghost" size="sm"
+      <Button key={`${reason}-${step}`} type="button" variant="ghost" size="sm" aria-describedby={statusId}
         disabled={primary ? action?.disabled : undefined} className={`${actionClass} ${treatment}`}
         onClick={() => entry ? entry.finish(reason) : choice.run?.()}>
         {choice.label}
@@ -312,10 +353,18 @@ function ToastCard({ notice }: { notice: ToastEntry | PersistentNotice }) {
     <Popover open={Boolean(details) && detailsOpen} onOpenChange={setDetailsOpen}>
       <PopoverAnchor asChild>
         <div
-          className={`toast-card isolate relative flex min-h-10 max-w-full items-center gap-2 ${interactive ? "py-1 ps-3.5 pe-1.5 pointer-events-auto" : "py-1 ps-3 pe-4"}`}
+          ref={cardRef}
+          className={`toast-card isolate relative flex min-h-10 max-w-full items-center gap-2${capturesPointer ? " pointer-events-auto" : ""}${interactive ? " toast-card-interactive" : ""}`}
           style={{ "--toast-duration": `${duration}ms`, "--toast-play-state": paused ? "paused" : "running" } as CSSProperties}
           onPointerEnter={event => { if (pausable && event.pointerType !== "touch") setHovered(true); }}
-          onPointerLeave={() => { if (pausable) setHovered(false); }}
+          onPointerLeave={event => { if (pausable && event.pointerType !== "touch") setHovered(false); }}
+          onPointerDown={event => {
+            if (!pausable || event.pointerType !== "touch") return;
+            activeTouches.current.add(event.pointerId ?? 0);
+            setTouched(true);
+          }}
+          onPointerUp={event => { if (pausable && event.pointerType === "touch") releaseTouch(event.pointerId ?? 0); }}
+          onPointerCancel={event => { if (pausable && event.pointerType === "touch") releaseTouch(event.pointerId ?? 0); }}
           onFocus={() => { if (pausable) setFocused(true); }}
           onBlur={event => { if (pausable && !event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
           data-toast-tone={tone}
@@ -324,7 +373,8 @@ function ToastCard({ notice }: { notice: ToastEntry | PersistentNotice }) {
           <BlurMorph contentKey={`${tone}-${step}`} variant="icon" className="shrink-0">
             {isValidElement(icon) ? icon : <Icon aria-hidden="true" size={15} className={`shrink-0${iconClassName ? ` ${iconClassName}` : ""}`} />}
           </BlurMorph>
-          <div id={statusId} role={tone === "error" ? "alert" : "status"} className="min-w-0 truncate text-sm leading-5">
+          <div id={statusId} role={tone === "error" ? "alert" : "status"}
+            className={`my-1 min-w-0 whitespace-normal break-words text-sm leading-5${persistent ? "" : " line-clamp-3"}`}>
             <span key={step} className={step > 0 ? "toast-step-update" : undefined}>
               <span className={detail ? "text-muted-foreground" : "font-medium"}>{message}</span>
               {detail && <><span className="inline-block w-1.5"> </span><span className="font-medium">{detail}</span></>}
@@ -372,6 +422,10 @@ function canCoalesce(notice: ToastNotice) {
   return notice.tone === "error" && !notice.action && !notice.secondaryAction && !notice.details;
 }
 
+function isDispensable(entry: ToastEntry) {
+  return !entry.persistent && entry.tone !== "error" && !entry.onExpire && !entry.details && !entry.action && !entry.secondaryAction;
+}
+
 export function ToastProvider({ children, scopeKey }: { children: ReactNode; scopeKey?: string | null }) {
   const nextId = useRef(0);
   const live = useMemo(() => new Map<number, ToastEntry>(), [scopeKey]);
@@ -401,12 +455,19 @@ export function ToastProvider({ children, scopeKey }: { children: ReactNode; sco
       const controller = { update: finish, dismiss: () => finish("dismiss") };
       const entry = { ...value, id, step, controller, finish };
       live.set(id, entry);
+      if (live.size > MAX_VISIBLE_TOASTS) {
+        for (const [existingId, existing] of live) {
+          if (live.size <= MAX_VISIBLE_TOASTS) break;
+          if (existingId !== id && isDispensable(existing)) live.delete(existingId);
+        }
+      }
       publish();
       return controller;
     }
     return put(notice, 0);
   }, [live]);
-  const cards = [...live.values()].map(entry => (
+  const visible = [...live.values()].slice(-MAX_VISIBLE_TOASTS);
+  const cards = visible.map(entry => (
     <m.div key={entry.id} layout="position" transition={MOTION_SPRINGS.smooth} className="max-w-full">
       <ToastCard notice={entry} />
     </m.div>

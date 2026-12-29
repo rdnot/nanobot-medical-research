@@ -11,7 +11,7 @@ vi.mock("@/components/remote/LazyHostSwitcher", () => ({
 vi.mock("@/components/thread/lazy-thread-shell", () => ({ preloadThreadShellOnIntent: vi.fn() }));
 import { preloadThreadShellOnIntent } from "@/components/thread/lazy-thread-shell";
 import { MissionControlView, type MissionControlViewProps } from "@/components/session/MissionControlView";
-import { WorkspaceTopBar, type WorkspaceTopBarProps } from "@/components/session/WorkspaceTopBar";
+import { breadcrumbMenuAlignOffset, WorkspaceTopBar, type WorkspaceTopBarProps } from "@/components/session/WorkspaceTopBar";
 import { ToastProvider } from "@/components/ui/toast";
 import i18n from "@/i18n";
 import { buildSessionIntelligence, type SessionIntelligenceOptions } from "@/lib/session-intelligence";
@@ -260,8 +260,17 @@ describe("MissionControlView & WorkspaceTopBar", () => {
     await user.keyboard("ej{Enter}");
     expect(props.onSelectSession).toHaveBeenCalledWith("websocket:alpha-ready");
     expect(props.onArchiveMany).not.toHaveBeenCalled();
+    const archivableTitle = screen.getByRole("button", { name: /^Fix arm64 cache/ });
+    expect(archivableTitle).toHaveFocus();
     await user.keyboard("e");
-    await waitFor(() => expect(props.onArchiveMany).toHaveBeenCalledWith(["websocket:alpha-ready"], true));
+    expect(props.onArchiveMany).not.toHaveBeenCalled();
+    expect(archivableTitle).toHaveFocus();
+
+    const archiveButton = screen.getByRole("button", { name: "Archive: Fix arm64 cache" });
+    act(() => archiveButton.focus());
+    await user.keyboard("{Enter}");
+    expect(props.onArchiveMany).toHaveBeenCalledWith(["websocket:alpha-ready"], true);
+    expect(screen.getByRole("button", { name: /^One-off DNS lookup/ })).toHaveFocus();
 
     const select = screen.getByRole("button", { name: "Select: One-off DNS lookup" });
     act(() => select.focus());
@@ -366,10 +375,23 @@ describe("MissionControlView & WorkspaceTopBar", () => {
     await expectProtected();
     mounted.rerender(view({ runningChatIds: [], recoveryChatIds: ["alpha-run"] }));
     await expectProtected();
+    mounted.rerender(topBar({ activeSession: null, visibleSessionKeys: new Set(), onArchiveSession }));
+    await expectProtected();
+    const baseSession = buildFixture([], { runningChatIds: [] }).byKey.get(key)!;
+    for (const draftKey of ["new:chat", "new:temporary"] as const) {
+      mounted.rerender(topBar({
+        activeSession: { ...baseSession, session: { ...baseSession.session, key: draftKey } },
+        visibleSessionKeys: new Set([draftKey]),
+        onArchiveSession,
+      }));
+      await expectProtected();
+    }
     mounted.rerender(view({ runningChatIds: [] }));
-    expect(screen.getByRole("button", archive)).toBeVisible();
+    expect(screen.queryByRole("button", archive)).not.toBeInTheDocument();
     await openOverflow();
-    await user.click(screen.getByRole("menuitem", archive));
+    const archiveItem = screen.getByRole("menuitem", archive);
+    expect(archiveItem).toBeVisible();
+    await user.click(archiveItem);
     expect(onArchiveSession).toHaveBeenCalledWith(key, true);
 
     await resetScenario();
@@ -471,7 +493,7 @@ describe("MissionControlView & WorkspaceTopBar", () => {
     }
   });
 
-  it("hides session detail at rest only while the Active topics panel is pinned and starts new topics in the chosen workspace", async () => {
+  it("keeps the active conversation title visible when the Active topics panel is pinned and starts new topics in the chosen workspace", async () => {
     const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     vi.stubGlobal("innerWidth", 1440);
     const onNewChat = vi.fn();
@@ -516,8 +538,11 @@ describe("MissionControlView & WorkspaceTopBar", () => {
       }));
 
       const breadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+      const titleButton = () => within(breadcrumb).getByRole("button", { name: `Rename: ${activeSession.title}` });
       expect(breadcrumb).not.toHaveClass("session-crumb-region");
       expect(breadcrumb).not.toHaveAttribute("data-menu-open");
+      expect(titleButton()).toBeVisible();
+      expect(titleButton().closest(".session-crumb-detail")).toBeVisible();
 
       mounted.rerender(topBar({
         intelligence,
@@ -527,17 +552,17 @@ describe("MissionControlView & WorkspaceTopBar", () => {
         onNewChatInProject,
       }));
       expect(screen.getByRole("region", { name: "Active topics" })).toBeVisible();
-      expect(breadcrumb).toHaveClass("session-crumb-region");
+      expect(breadcrumb).not.toHaveClass("session-crumb-region");
       expect(breadcrumb).not.toHaveAttribute("data-menu-open");
+      expect(titleButton()).toBeVisible();
+      expect(titleButton().closest(".session-crumb-detail")).toBeVisible();
 
       await user.click(within(breadcrumb).getByRole("button", { name: "Switch session" }));
-      expect(breadcrumb).toHaveAttribute("data-menu-open", "true");
       const switcherMenu = within(screen.getByTestId("topbar-session-switcher-popover"));
       await user.click(switcherMenu.getByRole("menuitem", { name: "New topic" }));
       expect(onNewChatInProject).toHaveBeenLastCalledWith("/code/infra", "infra");
 
       await user.click(within(breadcrumb).getByRole("button", { name: "Switch project" }));
-      expect(breadcrumb).toHaveAttribute("data-menu-open", "true");
       screen.getByRole("menuitem", { name: "web" }).focus();
       await user.keyboard("{ArrowRight}");
       const webNewTopic = await screen.findByRole("menuitem", { name: "New topic" });
@@ -557,6 +582,13 @@ describe("MissionControlView & WorkspaceTopBar", () => {
       await user.click(screen.getByRole("button", { name: "Unpin panel" }));
       expect(screen.queryByRole("region", { name: "Active topics" })).toBeNull();
       expect(breadcrumb).not.toHaveClass("session-crumb-region");
+      expect(titleButton()).toBeVisible();
+
+      await user.click(screen.getByTestId("live-pulse-trigger"));
+      await user.click(screen.getByRole("button", { name: "Pin panel" }));
+      expect(screen.getByRole("region", { name: "Active topics" })).toBeVisible();
+      expect(breadcrumb).not.toHaveClass("session-crumb-region");
+      expect(titleButton()).toBeVisible();
     } finally {
       localStorage.removeItem("nanobot-webui.active-dialogues-panel");
       vi.unstubAllGlobals();
@@ -692,6 +724,67 @@ describe("MissionControlView & WorkspaceTopBar", () => {
     expect(props.onArchiveMany).not.toHaveBeenCalled();
   });
 
+  it("keeps QuickAction row buttons keyboard-reachable and implements roving tabIndex in ProjectRail", async () => {
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
+    const intelligence = buildFixture([
+      {
+        key: "websocket:web-1",
+        channel: "websocket",
+        chatId: "web-1",
+        createdAt: minsAgo(40),
+        updatedAt: minsAgo(5),
+        title: "Polish landing page",
+        preview: "Updated hero",
+        workspaceScope: { project_path: "/code/web", project_name: "web", access_mode: "restricted" },
+        projectLocked: true,
+      },
+    ]);
+    const onScopeChange = vi.fn();
+    const props = { ...missionProps(), intelligence, onScopeChange, onCreateTab: vi.fn() };
+    const { rerender } = render(<MissionControlView {...props} />);
+
+    const allTab = screen.getByRole("tab", { name: "All" });
+    const infraTab = screen.getByRole("tab", { name: "infra" });
+    const webTab = screen.getByRole("tab", { name: "web" });
+    expect(allTab).toHaveAttribute("tabindex", "0");
+    expect(infraTab).toHaveAttribute("tabindex", "-1");
+    expect(webTab).toHaveAttribute("tabindex", "-1");
+
+    allTab.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(infraTab).toHaveFocus();
+    expect(onScopeChange).toHaveBeenLastCalledWith({ projectId: "project:/code/infra" });
+
+    rerender(<MissionControlView {...props} scope={{ projectId: "project:/code/infra" }} />);
+    expect(screen.getByRole("tab", { name: "All" })).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByRole("tab", { name: "infra" })).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("tab", { name: "web" })).toHaveAttribute("tabindex", "-1");
+
+    await user.keyboard("{End}");
+    expect(screen.getByRole("tab", { name: "web" })).toHaveFocus();
+    expect(onScopeChange).toHaveBeenLastCalledWith({ projectId: "project:/code/web" });
+
+    await user.keyboard("{Home}");
+    expect(screen.getByRole("tab", { name: "All" })).toHaveFocus();
+    expect(onScopeChange).toHaveBeenLastCalledWith("all");
+
+    rerender(<MissionControlView {...props} scope="all" />);
+    const readyRow = screen.getByRole("button", { name: /^Fix arm64 cache/ });
+    readyRow.focus();
+    await user.tab();
+    const archiveQuickAction = screen.getByRole("button", { name: "Archive: Fix arm64 cache" });
+    expect(archiveQuickAction).not.toHaveAttribute("tabindex", "-1");
+    expect(archiveQuickAction).toHaveFocus();
+    await user.tab();
+    const pinQuickAction = within(readyRow.closest("li")!).getByRole("button", { name: "Pin" });
+    expect(pinQuickAction).not.toHaveAttribute("tabindex", "-1");
+    expect(pinQuickAction).toHaveFocus();
+    await user.tab();
+    const groupQuickAction = screen.getByRole("button", { name: "Group: Fix arm64 cache" });
+    expect(groupQuickAction).not.toHaveAttribute("tabindex", "-1");
+    expect(groupQuickAction).toHaveFocus();
+  });
+
   it("shows the global menu active dot only for views represented in the More menu, not remote connections", async () => {
     const user = userEvent.setup();
 
@@ -727,6 +820,67 @@ describe("MissionControlView & WorkspaceTopBar", () => {
       expect(globalMenu.querySelector("span"), `view=${view}`).toBeNull();
       expect(globalMenu.className, `view=${view}`).toMatch(/(^|\s)text-muted-foreground(\s|$)/);
       cleanup();
+    }
+  });
+
+  it("mirrors WorkspaceTopBar directional icons and computes RTL alignOffset for capsule-aligned breadcrumb menus", async () => {
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
+    const previousDir = document.documentElement.dir;
+    try {
+      expect(breadcrumbMenuAlignOffset({ left: 20, right: 280 }, { left: 250, right: 270 }, false)).toBe(-230);
+      expect(breadcrumbMenuAlignOffset({ left: 800, right: 1060 }, { left: 810, right: 830 }, true)).toBe(-230);
+
+      document.documentElement.dir = "rtl";
+      const childSession: ChatSummary = {
+        key: "websocket:child-1",
+        channel: "websocket",
+        chatId: "child-1",
+        createdAt: minsAgo(10),
+        updatedAt: minsAgo(2),
+        title: "Subagent task",
+        preview: "",
+        parentSessionKey: "websocket:alpha-ready",
+        workspaceScope: { project_path: "/code/infra", project_name: "infra", access_mode: "restricted" },
+        projectLocked: true,
+      };
+      const intelligence = buildFixture([childSession]);
+      const activeSession = intelligence.byKey.get("websocket:child-1")!;
+      render(topBar({ intelligence, activeSession, visibleSessionKeys: new Set([activeSession.session.key]) }));
+
+      const projectTrigger = screen.getByRole("button", { name: "Switch project" });
+      const switcherTrigger = screen.getByTestId("topbar-session-switcher");
+      expect(projectTrigger.querySelector("svg")).toHaveClass("rtl:rotate-180");
+      expect(switcherTrigger.querySelector("svg")).toHaveClass("rtl:rotate-180");
+
+      const parentButton = screen.getByTestId("topbar-subagent-parent");
+      expect(parentButton.querySelector("svg")).toHaveClass("rtl:-scale-x-100");
+
+      await user.click(switcherTrigger);
+      expect(switcherTrigger.querySelector("svg")).toHaveClass("rotate-90");
+      expect(switcherTrigger.querySelector("svg")).not.toHaveClass("rtl:rotate-180");
+      expect(screen.getByTestId("topbar-session-switcher-popover")).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      cleanup();
+
+      render(topBar({ intelligence, activeSession, mobile: true, visibleSessionKeys: new Set([activeSession.session.key]) }));
+      const mobileBreadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+      const mobileChevron = mobileBreadcrumb.querySelector("svg");
+      expect(mobileChevron).toHaveClass("rtl:rotate-180");
+
+      await user.click(screen.getByTestId("topbar-global-menu"));
+      const languageRow = screen.getByRole("menuitem", { name: /Language/i });
+      expect(languageRow.querySelectorAll("svg").item(1)).toHaveClass("rtl:rotate-180");
+      await user.click(languageRow);
+      const backRow = screen.getByRole("menuitem", { name: "Back" });
+      expect(backRow.querySelector("svg")).toHaveClass("rtl:rotate-180");
+      cleanup();
+
+      render(topBar({ view: "settings" }));
+      const dot = screen.getByTestId("topbar-global-menu").querySelector("span");
+      expect(dot).toHaveClass("end-1.5");
+      expect(dot).not.toHaveClass("right-1.5");
+    } finally {
+      document.documentElement.dir = previousDir;
     }
   });
 });

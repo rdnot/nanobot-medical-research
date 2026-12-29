@@ -199,6 +199,7 @@
   ascent-override: 102.38%;
   descent-override: 28.06%;
   line-gap-override: 0%;
+  unicode-range: U+0000-024F, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+1E00-1EFF, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 @font-face {
@@ -210,6 +211,7 @@
   ascent-override: 102.38%;
   descent-override: 28.06%;
   line-gap-override: 0%;
+  unicode-range: U+0000-024F, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+1E00-1EFF, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 @layer base {
@@ -300,10 +302,22 @@
   }
 
   .touch-target-hit,
-  [data-testid="file-edit-diff-toggle"],
   [role="tab"],
   .settings-control > button.settings-hover {
     position: relative;
+    min-width: 2.75rem;
+  }
+
+  [data-testid="file-edit-diff-toggle"],
+  :where([role="tab"]:not(.segmented-control-option)) {
+    position: relative;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  [data-testid="file-edit-diff-toggle"] {
+    display: inline-flex;
+    align-items: center;
   }
 
   .touch-target-hit::before,
@@ -314,7 +328,7 @@
     position: absolute;
     top: 50%;
     left: 50%;
-    width: max(100%, 2.75rem);
+    width: 100%;
     height: max(100%, 2.75rem);
     transform: translate(-50%, -50%);
   }

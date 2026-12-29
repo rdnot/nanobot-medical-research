@@ -35,6 +35,7 @@ import { useLocalGateway } from "@/hooks/useLocalGateway";
 import { useReadingTypography } from "@/hooks/useReadingTypography";
 import { useReconnectRuns } from "@/hooks/useReconnectRuns";
 import { useSkills } from "@/hooks/useSkills";
+import { WorkspaceCommands } from "@/hooks/useWorkspaceCommand";
 import { ThemeProvider, useTheme } from "@/hooks/useTheme";
 import { ThreadVisibilityContext } from "@/hooks/useThreadVisibility";
 import type { ComposerDraftStore } from "@/lib/composer-draft";
@@ -49,7 +50,7 @@ import { BackgroundProvider } from "@/providers/BackgroundProvider";
 import { ClientProvider, useClient } from "@/providers/ClientProvider";
 import { useUpdateFlow } from "@/providers/UpdateFlowProvider";
 import { useVersionCheck } from "@/providers/VersionCheckProvider";
-import { readShellRoute, type ShellRoute } from "@/shell-route";
+import { defaultShellRoute, readShellRoute, type ShellRoute } from "@/shell-route";
 
 const AuthForm = lazyNamed(() => import("@/components/shell/AuthForm"), m => m.AuthForm);
 export const preloadAuthForm = () => AuthForm.preload();
@@ -169,7 +170,7 @@ function Shell({ draftStore, runtimeSurface, onModelNameChange, onLogout, onNati
   const overview = useOverview(catalog, nav, temporary, panes, overlay, feed);
   const deletion = useSessionDeletion(catalog, nav, temporary, panes, overview);
   const rename = useShellRename(catalog);
-  const shortcuts = useShellShortcuts(nav, overview.shared.onNewChat, overview.onOpenOverview);
+  const shortcuts = useShellShortcuts(nav, overview.shared.onNewChat, overview.onOpenOverview, toggle);
   const { source: { loading, error, refresh }, topicSessions } = catalog;
   const { route: { view, activeKey, settingsSection, settingsFocus }, chatKey, localActive,
     managing, localVisible, chatVisible, workspaceVisible, onBackToChat, openSettings } = nav;
@@ -285,6 +286,7 @@ function Shell({ draftStore, runtimeSurface, onModelNameChange, onLogout, onNati
         if (!nav.workspace) return;
         nav.setTemporaryEnabled(enabled);
         nav.setWorkspaceError(null);
+        if (enabled && nav.route.view === "overview") nav.navigate(defaultShellRoute());
       },
       heroScrollToTopSignal: overview.overview.request.id,
       heroBelowComposer: hero,
@@ -292,6 +294,7 @@ function Shell({ draftStore, runtimeSurface, onModelNameChange, onLogout, onNati
     return (
       <ThreadShell
         {...mode}
+        commandScope={visible ? shortcuts.bind : null}
         {...topics}
         {...temporary.caches}
         {...creation.firstMessage}
@@ -335,9 +338,11 @@ function Shell({ draftStore, runtimeSurface, onModelNameChange, onLogout, onNati
       <ChannelPairingProvider>
         <StarPrompt ready={localVisible && !loading && !catalog.sidebar.loading} />
         <div data-workspace-shell="" className={cn("relative flex h-full w-full flex-col overflow-hidden", hostChromeInset && "host-window-shell")}>
+          <WorkspaceCommands.Provider value={shortcuts.bind}>
           <WorkspaceTopBar
             {...common}
-            {...shortcuts}
+            {...shortcuts.topBar}
+            onTogglePin={catalog.onTogglePin}
             view={managing ? "remote" : view}
             activeSettingsSection={settingsSection}
             activeDialogues={overview.activeDialogues}
@@ -355,12 +360,12 @@ function Shell({ draftStore, runtimeSurface, onModelNameChange, onLogout, onNati
             onTogglePinActiveDialogue={feed.togglePin}
             onDetachPane={actions.workbench.onDetachPane}
             onArchiveSession={(key, archive) => deletion.onArchiveMany([key], archive)}
-            onDismissNewChat={overview.onDismissNewChat}
             onOverviewIntent={() => void MissionControlView.preload()}
             onToggleTheme={toggle}
             onThreadActionsHostChange={setActionsHost}
             onGoalHostChange={setGoalHost}
           />
+          </WorkspaceCommands.Provider>
           {localActive ? <GatewayOfflineBanner client={client} /> : null}
           <div className="relative flex min-h-0 flex-1 w-full overflow-hidden">
             {nav.searchOpen || searchPresent ? (
@@ -369,9 +374,14 @@ function Shell({ draftStore, runtimeSurface, onModelNameChange, onLogout, onNati
                   {...overview.search}
                   getToken={getToken}
                   open={nav.searchOpen}
+                  mode={nav.searchMode}
+                  onModeChange={nav.openSearch}
+                  commands={shortcuts.commands}
+                  topicTitle={workspaceVisible && session ? headerTitle : undefined}
                   onPresenceChange={setSearchPresent}
                   onOpenChange={nav.setSearchOpen}
                   sessions={topicSessions}
+                  temporarySessions={temporary.sessions}
                   loading={loading}
                   messageCache={temporary.caches.messageCache}
                   onSelect={(key, target) => {
@@ -388,7 +398,7 @@ function Shell({ draftStore, runtimeSurface, onModelNameChange, onLogout, onNati
                 aria-hidden={managing || undefined} {...(managing ? { inert: "" } : {})}>
                 {nav.pendingLanding && (loading || error === null) && localVisible ? <StartupShell embedded surface="overview" /> : null}
                 {nav.mounted && <div className={cn("absolute inset-0 flex flex-col", !nav.workspace && "hidden")}>
-                  <ThreadVisibilityContext.Provider key={overview.blankRevision} value={workspaceVisible}>
+                  <ThreadVisibilityContext.Provider value={workspaceVisible}>
                     <Suspense fallback={<StartupShell embedded surface={view === "overview" ? "overview" : "chat"} existingChat={Boolean(chatKey)} />}>
                       {showProgress && (
                         <ThreadToastViewport>
