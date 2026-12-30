@@ -125,8 +125,8 @@ class RedirectBlockedError(Exception):
 
 
 # FORK: PDF text extraction (PyMuPDF, falling back to the bundled pypdf)
-def _extract_pdf_text(pdf_data: bytes) -> str:
-    """Extract page-delimited text from PDF bytes.
+def _extract_pdf_text(pdf_data: bytes) -> tuple[str, str]:
+    """Extract page-delimited text from PDF bytes; returns ``(text, extractor)``.
 
     Raises ``RuntimeError`` when no extractor is available or extraction fails so the
     caller can report a tool error instead of returning the error text as document content.
@@ -147,7 +147,7 @@ def _extract_pdf_text(pdf_data: bytes) -> str:
                 text = cast(str, doc[page_num].get_text())
                 text_lines.append(f"--- Page {page_num + 1} ---\n{text}")
             doc.close()
-            return "\n".join(text_lines)
+            return "\n".join(text_lines), "pymupdf"
         except Exception as e:
             raise RuntimeError(f"PDF extraction failed: {e}") from e
     try:
@@ -162,7 +162,7 @@ def _extract_pdf_text(pdf_data: bytes) -> str:
             f"--- Page {page_num + 1} ---\n{page.extract_text() or ''}"
             for page_num, page in enumerate(reader.pages)
         ]
-        return "\n".join(pages)
+        return "\n".join(pages), "pypdf"
     except Exception as e:
         raise RuntimeError(f"PDF extraction failed: {e}") from e
 
@@ -1457,12 +1457,12 @@ class WebFetchTool(Tool):
 
             # --- PDF ---
             elif "application/pdf" in ctype or url.lower().endswith(".pdf"):
-                text = _extract_pdf_text(content_bytes)
+                text, extractor = _extract_pdf_text(content_bytes)
                 text = _smart_truncate(text, max_chars)  # FORK: truncate content, keep the banner whole
                 text = f"{_UNTRUSTED_BANNER}\n\n{text}"
                 result = json.dumps({
                     "url": url, "status": status_code, "fetcher": fetcher,
-                    "extractor": "pymupdf", "truncated": "[...truncated...]" in text,
+                    "extractor": extractor, "truncated": "[...truncated...]" in text,
                     "word_count": len(text.split()), "length": len(text),
                     "untrusted": True, "text": text
                 }, ensure_ascii=False)

@@ -95,8 +95,9 @@ def test_extract_pdf_text_uses_pypdf_when_pymupdf_missing(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "pymupdf", None)
     monkeypatch.setitem(sys.modules, "fitz", None)
-    text = _extract_pdf_text(buf.getvalue())
+    text, extractor = _extract_pdf_text(buf.getvalue())
     assert text.startswith("--- Page 1 ---")
+    assert extractor == "pypdf"
 
 
 def test_extract_pdf_text_uses_pymupdf_when_available():
@@ -107,9 +108,10 @@ def test_extract_pdf_text_uses_pymupdf_when_available():
     data = doc.tobytes()
     doc.close()
 
-    text = _extract_pdf_text(data)
+    text, extractor = _extract_pdf_text(data)
     assert text.startswith("--- Page 1 ---")
     assert "Hello from PyMuPDF" in text
+    assert extractor == "pymupdf"
 
 
 def test_extract_pdf_text_raises_when_no_extractor(monkeypatch):
@@ -386,22 +388,26 @@ async def test_execute_returns_tool_error_when_pdf_extraction_unavailable(monkey
 
 
 @pytest.mark.asyncio
-async def test_execute_extracts_pdf_text(monkeypatch):
+@pytest.mark.parametrize("extractor", ["pymupdf", "pypdf"])
+async def test_execute_extracts_pdf_text(monkeypatch, extractor):
     from pypdf import PdfWriter
+
+    pytest.importorskip(extractor)
 
     writer = PdfWriter()
     writer.add_blank_page(width=72, height=72)
     buf = io.BytesIO()
     writer.write(buf)
-    monkeypatch.setitem(sys.modules, "pymupdf", None)
-    monkeypatch.setitem(sys.modules, "fitz", None)
+    if extractor == "pypdf":
+        monkeypatch.setitem(sys.modules, "pymupdf", None)
+        monkeypatch.setitem(sys.modules, "fitz", None)
     _patch_fetch_raw(monkeypatch, buf.getvalue(), "application/pdf")
 
     result = await WebFetchTool().execute(url="https://example.com/guideline.pdf")
 
     assert not is_tool_error_result(result)
     data = json.loads(result)
-    assert data["extractor"] == "pymupdf"
+    assert data["extractor"] == extractor, "the result names the reader that was really used"
     assert "--- Page 1 ---" in data["text"]
     assert data["untrusted"] is True
 
