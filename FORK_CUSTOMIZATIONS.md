@@ -247,6 +247,10 @@ When merging upstream changes:
    (only `web.py` should conflict).
 
 ## Last verified
+Dec 30 2026 — merged upstream `548a1524f` (4 commits: Responses tool calls replay in channel conversations, no
+next run for a cron job disabled mid-run, WebUI search progress, touchscreen icon alignment). No conflicts and no
+fork file touched by upstream.
+
 Dec 29 2026 — merged upstream `5fea652d5` (51 commits: WebUI shortcuts, command palette, HTML preview and
 RTL layout, phone pairing by QR code, TUI Ctrl+C/clipboard hardening, cron/memory/MCP fixes, session and
 provider refactors). Two clashes with the tools recap fixed: upstream's new copy-last-reply shortcut copied
