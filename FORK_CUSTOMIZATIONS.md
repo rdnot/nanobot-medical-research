@@ -248,6 +248,9 @@ When merging upstream changes:
    (only `web.py` should conflict).
 
 ## Last verified
+Dec 30 2026 (second check) — no new upstream commits since `548a1524f`. `web_fetch` now names the PDF
+reader it really used (`pypdf` when PyMuPDF cannot load, e.g. on Windows without the Visual C++ runtime).
+
 Dec 30 2026 — merged upstream `548a1524f` (4 commits: Responses tool calls replay in channel conversations, no
 next run for a cron job disabled mid-run, WebUI search progress, touchscreen icon alignment). No conflicts and no
 fork file touched by upstream.
