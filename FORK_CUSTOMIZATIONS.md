@@ -41,8 +41,9 @@ is marked `# UPSTREAM` where that helps during merges.
   `RedirectBlockedError` is final and never retried by another tier. The configured
   `web.user_agent` is passed through both tiers.
 - `execute()`: HTTP status ≥ 400 → `ToolResult.error`; images detected via `_image_mime_for`
-  (Content-Type first); PDFs via `_extract_pdf_text` (PyMuPDF, else bundled pypdf; raises on
-  failure so the tool reports an error); JSON/HTML/XML/raw branches with `_smart_truncate`,
+  (Content-Type first); PDFs via `_extract_pdf_text` (PyMuPDF, else bundled pypdf; returns
+  `(text, extractor)` so the result names the reader really used; raises on failure so the tool
+  reports an error); JSON/HTML/XML/raw branches with `_smart_truncate`,
   `_extract_meta`, `_html_to_text` (trafilatura → readability → strip_tags).
 - Upstream's `_fetch_readability`/`_extract_readable_html`/`_to_markdown` path is removed (the
   tiers replace it). `_validate_url_safe(url, *, trust_remote_dns=False)` is the single URL check
