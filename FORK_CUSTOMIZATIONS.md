@@ -248,6 +248,12 @@ When merging upstream changes:
    (only `web.py` should conflict).
 
 ## Last verified
+Jan 2 2027 — merged upstream `7da3ab092` (38 commits: SimpleX channel, resume of interrupted tasks after a
+gateway restart, subagents inherit tool restrictions, project and shared skills in the catalog, schema-compliant
+tool results, microphone dictation removed from the WebUI). No conflicts; the fork delta is line-identical on both
+branches. The tools recap is published before the answer and before the turn end, so the new restart recovery never
+sees a finished turn as interrupted.
+
 Dec 30 2026 (second check) — no new upstream commits since `548a1524f`. `web_fetch` now names the PDF
 reader it really used (`pypdf` when PyMuPDF cannot load, e.g. on Windows without the Visual C++ runtime).
 
