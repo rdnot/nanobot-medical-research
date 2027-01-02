@@ -6,6 +6,7 @@ import json
 import socket
 import sys
 import types
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 from urllib.request import getproxies_environment
@@ -462,6 +463,21 @@ async def test_browser_is_provisioned_once_per_process_before_first_fetch(monkey
     assert len(installs) == 1
     assert installs[0][1:] == ["-m", "patchright", "install", "chromium"]
     assert web_module._browser_provisioned is True
+
+
+def test_browser_install_keeps_other_programs_browsers(monkeypatch):
+    """Playwright's browser cache is shared, and its installer deletes every build no known install claims."""
+    monkeypatch.setenv("FORK_ENV_PROBE", "kept")
+    seen: dict[str, Any] = {}
+
+    def _fake_run(argv: list[str], **kwargs: Any) -> Any:
+        seen.update(kwargs)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(web_module.subprocess, "run", _fake_run)
+    assert web_module._run_browser_install(["installer"])[0] == 0
+    assert seen["env"]["PLAYWRIGHT_SKIP_BROWSER_GC"] == "1"
+    assert seen["env"]["FORK_ENV_PROBE"] == "kept"
 
 
 @pytest.mark.asyncio

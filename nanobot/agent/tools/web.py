@@ -742,6 +742,8 @@ def _run_browser_install(argv: list[str]) -> tuple[int, str]:
     """Run the Patchright browser installer (blocking); split out so tests can stub it."""
     proc = subprocess.run(
         argv, capture_output=True, text=True, timeout=_BROWSER_INSTALL_TIMEOUT_SECONDS,
+        # The cache is shared: the installer's cleanup deletes builds other programs still use.
+        env={**os.environ, "PLAYWRIGHT_SKIP_BROWSER_GC": "1"},
     )
     tail = (proc.stdout + proc.stderr).strip().splitlines()
     return proc.returncode, "\n".join(tail[-5:])
