@@ -1966,9 +1966,8 @@ export class NanobotTui {
     this.contextPanel.resize(this.renderer.height)
     this.usagePanel.resize(this.renderer.width, this.renderer.height)
     this.diffViewer.resize(this.renderer.width)
-    this.configEditor.resize(this.renderer.width)
+    this.configEditor.resize(this.renderer.width, this.renderer.height)
     this.recoveryNotice.resize(this.renderer.width)
-    this.title.visible = this.renderer.height >= 14
     this.runtimeControls.resize(this.renderer.width)
     this.updateTitle()
     this.updateMeta()
@@ -2043,6 +2042,7 @@ export class NanobotTui {
   }
 
   private updateTitle(): void {
+    this.title.visible = this.renderer.height >= 14 || this.runtimeControls.workspaceScope.access_mode === "full"
     const context = this.contextTokens === null
       ? ""
       : `     ~${formatTokenCount(this.contextTokens)}${this.contextWindowTokens
